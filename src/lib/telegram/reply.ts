@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { humanModeExpiry } from "@/lib/human-mode";
 import { decrypt, encrypt, isLegacyFormat } from "@/lib/whatsapp/encryption";
 import { sendTextMessage } from "@/lib/whatsapp/meta-api";
 import { formatMetaApiError } from "@/lib/whatsapp/meta-send-errors";
@@ -139,6 +140,7 @@ export async function sendWhatsAppReplyFromTelegram(
       last_message_text: args.replyText,
       last_message_at: now,
       updated_at: now,
+      human_mode_until: humanModeExpiry(),
     })
     .eq("id", args.conversationId);
 
