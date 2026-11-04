@@ -541,6 +541,22 @@ export default function InboxPage() {
     [activeConversation]
   );
 
+  const handleHumanModeChange = useCallback(
+    (conversationId: string, humanModeUntil: string | null) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId ? { ...c, human_mode_until: humanModeUntil } : c
+        )
+      );
+      setActiveConversation((prev) =>
+        prev && prev.id === conversationId
+          ? { ...prev, human_mode_until: humanModeUntil }
+          : prev
+      );
+    },
+    []
+  );
+
   const handleAssignChange = useCallback(
     (conversationId: string, assignedAgentId: string | null) => {
       setConversations((prev) =>
@@ -625,6 +641,7 @@ export default function InboxPage() {
             onUpdateMessage={handleUpdateMessage}
             onStatusChange={handleStatusChange}
             onAssignChange={handleAssignChange}
+            onHumanModeChange={handleHumanModeChange}
             onBack={handleCloseConversation}
             resyncToken={resyncToken}
             onRefresh={handleManualRefresh}

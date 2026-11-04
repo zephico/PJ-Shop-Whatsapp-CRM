@@ -7,6 +7,11 @@ import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
 import { presenceLabel } from "@/lib/presence";
 import { cn } from "@/lib/utils";
+import {
+  formatHumanModeRemaining,
+  humanModeExpiry,
+  isHumanModeActive,
+} from "@/lib/human-mode";
 import type {
   Conversation,
   Message,
@@ -26,6 +31,7 @@ import {
   RefreshCw,
   PanelRightOpen,
   PanelRightClose,
+  UserCheck,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { Badge } from "@/components/ui/badge";
@@ -73,6 +79,11 @@ interface MessageThreadProps {
   onAssignChange: (
     conversationId: string,
     assignedAgentId: string | null,
+  ) => void;
+  /** Fired after the agent toggles human mode (null = switched off). */
+  onHumanModeChange?: (
+    conversationId: string,
+    humanModeUntil: string | null,
   ) => void;
   /**
    * On mobile, the thread is shown full-screen with the conversation list
@@ -159,6 +170,7 @@ export function MessageThread({
   onUpdateMessage,
   onStatusChange,
   onAssignChange,
+  onHumanModeChange,
   onBack,
   resyncToken = 0,
   onRefresh,
@@ -782,6 +794,27 @@ export function MessageThread({
     [conversation, onAssignChange],
   );
 
+  const handleToggleHumanMode = useCallback(async () => {
+    if (!conversation) return;
+    const next = isHumanModeActive(conversation.human_mode_until)
+      ? null
+      : humanModeExpiry();
+
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("conversations")
+      .update({ human_mode_until: next })
+      .eq("id", conversation.id);
+
+    if (error) {
+      console.error("Failed to update human mode:", error);
+      toast.error("Failed to update human mode");
+      return;
+    }
+
+    onHumanModeChange?.(conversation.id, next);
+  }, [conversation, onHumanModeChange]);
+
   // Empty state — same WhatsApp-style doodle background as the active
   // thread below, so swapping between empty/selected doesn't change the
   // pattern under the user's eye.
@@ -805,6 +838,11 @@ export function MessageThread({
   const messageGroups = groupMessagesByDate(messages);
   const currentStatus = STATUS_OPTIONS.find(
     (s) => s.value === conversation.status
+  );
+  const humanModeActive = isHumanModeActive(conversation.human_mode_until, now);
+  const humanModeRemaining = formatHumanModeRemaining(
+    conversation.human_mode_until,
+    now,
   );
   const assignedAgentId = conversation.assigned_agent_id ?? null;
   const currentAssignee = profiles.find((p) => p.user_id === assignedAgentId);
@@ -908,6 +946,32 @@ export function MessageThread({
               />
             </button>
           )}
+
+          {/* Human mode — silences the bot (menus, flows, automations)
+              for this chat for 2 hours so the agent can talk freely.
+              Replying as an agent turns it on automatically; click to
+              switch it off early or back on. */}
+          <button
+            type="button"
+            onClick={handleToggleHumanMode}
+            aria-pressed={humanModeActive}
+            title={
+              humanModeActive
+                ? "Human mode on — bot is silent. Click to turn off."
+                : "Turn on human mode: pause the bot in this chat for 2 hours"
+            }
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-muted",
+              humanModeActive
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground",
+            )}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {humanModeActive ? `Human · ${humanModeRemaining}` : "Human mode"}
+            </span>
+          </button>
 
           {/* Status dropdown */}
           <DropdownMenu>

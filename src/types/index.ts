@@ -155,6 +155,8 @@ export interface Conversation {
   last_message_text?: string;
   last_message_at?: string;
   unread_count: number;
+  /** Automated responders stay silent until this time (see lib/human-mode). */
+  human_mode_until?: string | null;
   created_at: string;
   updated_at: string;
   contact?: Contact;

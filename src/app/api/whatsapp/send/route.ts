@@ -20,6 +20,7 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit'
+import { humanModeExpiry } from '@/lib/human-mode'
 import type { MessageTemplate } from '@/types'
 import { isMessageTemplate } from '@/lib/whatsapp/template-row-guard'
 import { buildSendComponents } from '@/lib/whatsapp/template-send-builder'
@@ -505,6 +506,8 @@ export async function POST(request: Request) {
         last_message_text: content_text || `[${message_type}]`,
         last_message_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
+        // An agent just replied: keep the bot quiet for the next 2 hours.
+        human_mode_until: humanModeExpiry(),
       })
       .eq('id', conversation_id)
 

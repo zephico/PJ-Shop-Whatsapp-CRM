@@ -11,6 +11,7 @@ import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { isHumanModeActive } from '@/lib/human-mode'
 import { notifyTelegramIncomingMessage } from '@/lib/telegram/notifier'
 import { handlePhase1AutoReply } from '@/lib/whatsapp/phase1-auto-reply'
 import { captureContactPreferencesFromInbound } from '@/lib/whatsapp/contact-preferences'
@@ -814,9 +815,15 @@ async function processMessage(
   // no active flows take the runner's early-exit "no_match" path
   // basically for free (one indexed SELECT for the active run).
   // ============================================================
+  // Human mode: an agent is chatting with this customer, so every
+  // automated responder stays silent. The message is already stored and
+  // the Telegram / unread side-effects above have run.
+  const humanMode = isHumanModeActive(
+    (conversation as { human_mode_until?: string | null }).human_mode_until,
+  )
   let phase1Handled = false
   try {
-    phase1Handled = await handlePhase1AutoReply({
+    if (!humanMode) phase1Handled = await handlePhase1AutoReply({
       accountId,
       userId: configOwnerUserId,
       conversationId: conversation.id,
@@ -840,7 +847,7 @@ async function processMessage(
     })
   }
 
-  const flowResult = phase1Handled
+  const flowResult = phase1Handled || humanMode
     ? { consumed: true }
     : await dispatchInboundToFlows({
         accountId,
