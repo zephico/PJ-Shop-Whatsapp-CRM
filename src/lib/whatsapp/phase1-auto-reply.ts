@@ -476,13 +476,17 @@ function customRequestPrompt(
   }
 }
 
+function formatInr(value: number): string {
+  return `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
 function formatGoldRatesMessage(
   language: PreferredLanguage,
   rates: Awaited<ReturnType<typeof getLatestGoldRates>>
 ): string {
   const line22 =
     rates.rate22k
-      ? `22K Gold: INR ${rates.rate22k.price}/${rates.rate22k.unit.replace('_', ' ')}`
+      ? `22K Gold: ${formatInr(rates.rate22k.rate_per_gram)}/gram`
       : language === 'hi'
         ? '22K Gold: उपलब्ध नहीं'
         : language === 'gu'
@@ -491,7 +495,7 @@ function formatGoldRatesMessage(
 
   const silver =
     rates.rateSilver
-      ? `Silver: INR ${rates.rateSilver.price}/${rates.rateSilver.unit.replace('_', ' ')}`
+      ? `Silver: ${formatInr(rates.rateSilver.rate_per_gram)}/gram`
       : language === 'hi'
         ? 'Silver: उपलब्ध नहीं'
         : language === 'gu'

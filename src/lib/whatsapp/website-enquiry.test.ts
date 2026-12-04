@@ -6,7 +6,12 @@ import {
 } from './website-enquiry'
 import { parseCustomerAcquisitionFromInbound } from './customer-acquisition'
 
-const ENQUIRY_MESSAGES = [
+const ENQUIRY_MESSAGES: ReadonlyArray<{
+  text: string
+  id: string
+  url?: string
+  tracking: string
+}> = [
   {
     text: 'Hi! I would like to enquire about your jewellery collection.',
     id: 'collection',
@@ -47,7 +52,7 @@ const ENQUIRY_MESSAGES = [
     url: SUVARNA_SCHEME_URL,
     tracking: 'PJ_SUVARNA_VRIDDHI',
   },
-] as const
+]
 
 describe('detectWebsiteEnquiryIntent', () => {
   it.each(ENQUIRY_MESSAGES)('detects $id enquiry', ({ text, id }) => {

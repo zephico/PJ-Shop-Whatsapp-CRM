@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getTelegramConfig } from '@/lib/telegram/config'
-import { getLatestGoldRates } from '@/lib/whatsapp/external-gold-rates'
+import { getLatestGoldRates, isGoldRatesConfigured } from '@/lib/whatsapp/external-gold-rates'
 
 export const runtime = 'nodejs'
 
@@ -15,14 +15,13 @@ export async function GET(
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
 
-  const supabaseUrl = process.env.GOLD_RATES_SUPABASE_URL?.trim()
-  const serviceRoleKey = process.env.GOLD_RATES_SUPABASE_SERVICE_ROLE_KEY?.trim()
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (!isGoldRatesConfigured()) {
     return NextResponse.json(
       {
-        error: 'Gold rates Supabase integration is not configured',
-        hasGoldRatesSupabaseUrl: Boolean(supabaseUrl),
-        hasGoldRatesSupabaseServiceRoleKey: Boolean(serviceRoleKey),
+        error: 'Gold rates API is not configured',
+        hasGoldRatesSupabaseUrl: Boolean(process.env.GOLD_RATES_SUPABASE_URL?.trim()),
+        hasGoldRatesSupabaseAnonKey: Boolean(process.env.GOLD_RATES_SUPABASE_ANON_KEY?.trim()),
+        hasGoldRatesTenantId: Boolean(process.env.GOLD_RATES_TENANT_ID?.trim()),
       },
       { status: 503 },
     )
@@ -32,10 +31,9 @@ export async function GET(
     const rates = await getLatestGoldRates()
     return NextResponse.json({
       ok: true,
-      hasGoldRatesSupabaseUrl: true,
-      hasGoldRatesSupabaseServiceRoleKey: true,
       rate22k: rates.rate22k,
       rateSilver: rates.rateSilver,
+      all: rates.all,
     })
   } catch (error) {
     return NextResponse.json(
@@ -44,8 +42,6 @@ export async function GET(
         error instanceof Error
           ? error.message
           : 'Failed to load gold rates',
-        hasGoldRatesSupabaseUrl: true,
-        hasGoldRatesSupabaseServiceRoleKey: true,
       },
       { status: 502 },
     )

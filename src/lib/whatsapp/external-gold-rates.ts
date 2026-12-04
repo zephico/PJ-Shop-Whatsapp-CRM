@@ -1,69 +1,96 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-
-interface RateRow {
+export interface MetalRateRow {
+  metal: 'gold' | 'silver' | string
   purity_label: string
-  price: string | number
-  unit: string
-  created_at: string
+  rate_per_gram: number
+  gst_percent: number
+  updated_at: string
 }
 
 export interface LatestGoldRates {
-  rate22k: RateRow | null
-  rateSilver: RateRow | null
+  rate22k: MetalRateRow | null
+  rateSilver: MetalRateRow | null
+  all: MetalRateRow[]
 }
 
-let goldRatesClient: SupabaseClient | null = null
+const CACHE_TTL_MS = 60_000
 
-function goldRatesSupabaseAdmin(): SupabaseClient {
-  const url = process.env.GOLD_RATES_SUPABASE_URL?.trim()
-  const key = process.env.GOLD_RATES_SUPABASE_SERVICE_ROLE_KEY?.trim()
+let cache: { expiresAt: number; rates: LatestGoldRates } | null = null
 
-  if (!url) {
+function readConfig() {
+  const url = process.env.GOLD_RATES_SUPABASE_URL?.trim().replace(/\/+$/, '')
+  const anonKey = process.env.GOLD_RATES_SUPABASE_ANON_KEY?.trim()
+  const tenantId = process.env.GOLD_RATES_TENANT_ID?.trim()
+
+  const missing = [
+    !url && 'GOLD_RATES_SUPABASE_URL',
+    !anonKey && 'GOLD_RATES_SUPABASE_ANON_KEY',
+    !tenantId && 'GOLD_RATES_TENANT_ID',
+  ].filter(Boolean)
+
+  if (missing.length > 0) {
     throw new Error(
-      'GOLD_RATES_SUPABASE_URL is not set on the server. ' +
-        'Add it in Amplify → Environment variables (exact name), then redeploy.',
+      `${missing.join(', ')} not set on the server. ` +
+        'Add them in Amplify → Environment variables (exact names), then redeploy.',
     )
   }
 
-  if (!key) {
-    throw new Error(
-      'GOLD_RATES_SUPABASE_SERVICE_ROLE_KEY is not set on the server. ' +
-        'Add it in Amplify → Environment variables (exact name), then redeploy.',
-    )
-  }
+  return { url: url!, anonKey: anonKey!, tenantId: tenantId! }
+}
 
-  if (!goldRatesClient) {
-    goldRatesClient = createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    })
-  }
-
-  return goldRatesClient
+export function isGoldRatesConfigured() {
+  return Boolean(
+    process.env.GOLD_RATES_SUPABASE_URL?.trim() &&
+      process.env.GOLD_RATES_SUPABASE_ANON_KEY?.trim() &&
+      process.env.GOLD_RATES_TENANT_ID?.trim(),
+  )
 }
 
 export async function getLatestGoldRates(): Promise<LatestGoldRates> {
-  const client = goldRatesSupabaseAdmin()
+  if (cache && cache.expiresAt > Date.now()) return cache.rates
 
-  const { data, error } = await client
-    .schema('prod')
-    .from('store_metal_prices')
-    .select('purity_label, price, unit, created_at, metal')
-    .in('metal', ['gold', 'silver'])
-    .in('purity_label', ['22K', '999'])
-    .order('created_at', { ascending: false })
-    .limit(10)
+  const { url, anonKey, tenantId } = readConfig()
 
-  if (error) {
-    throw new Error(`Failed to load external gold rates: ${error.message}`)
+  const endpoint = new URL(`${url}/rest/v1/storefront_metal_rates`)
+  endpoint.searchParams.set('tenant_id', `eq.${tenantId}`)
+  endpoint.searchParams.set('select', 'metal,purity_label,rate_per_gram,gst_percent,updated_at')
+
+  const response = await fetch(endpoint, {
+    headers: {
+      apikey: anonKey,
+      Authorization: `Bearer ${anonKey}`,
+      Accept: 'application/json',
+    },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5_000),
+  })
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(
+      `Failed to load external gold rates: HTTP ${response.status} ${body.slice(0, 200)}`,
+    )
   }
 
-  const latestTimestamp = data?.[0]?.created_at ?? null
-  const latestRows = latestTimestamp
-    ? data.filter((row) => row.created_at === latestTimestamp)
-    : []
-
-  return {
-    rate22k: latestRows.find((row) => row.purity_label === '22K') ?? null,
-    rateSilver: latestRows.find((row) => row.purity_label === '999') ?? null,
+  const rows = (await response.json()) as MetalRateRow[]
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('Failed to load external gold rates: no rows returned (check tenant_id / RLS)')
   }
+
+  const all = rows.map((row) => ({
+    ...row,
+    rate_per_gram: Number(row.rate_per_gram),
+    gst_percent: Number(row.gst_percent),
+  }))
+
+  const find = (metal: string, purity: string) =>
+    all.find((row) => row.metal === metal && row.purity_label === purity) ?? null
+
+  const rates: LatestGoldRates = {
+    rate22k: find('gold', '22K'),
+    rateSilver: find('silver', '999'),
+    all,
+  }
+
+  cache = { expiresAt: Date.now() + CACHE_TTL_MS, rates }
+  return rates
 }
