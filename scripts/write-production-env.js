@@ -16,7 +16,8 @@ const REQUIRED_VARS = [
   'ENCRYPTION_KEY',
   'META_APP_SECRET',
   'GOLD_RATES_SUPABASE_URL',
-  'GOLD_RATES_SUPABASE_SERVICE_ROLE_KEY',
+  'GOLD_RATES_SUPABASE_ANON_KEY',
+  'GOLD_RATES_TENANT_ID',
 ]
 
 const missing = REQUIRED_VARS.filter((name) => !process.env[name]?.trim())
