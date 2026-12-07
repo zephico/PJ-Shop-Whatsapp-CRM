@@ -15,7 +15,7 @@ type ConversationState =
   | 'AWAITING_BIRTHDAY'
   | 'HUMAN_HANDOFF'
   | 'FLOW_COMPLETED'
-const BROWSE_JEWELLERY_URL = 'https://pradeepjewellers.in/products'
+const BROWSE_JEWELLERY_URL = 'https://pradeepjewellers.in/jewellery'
 type CustomRequestStatus =
   | 'awaiting_category'
   | 'awaiting_image'
