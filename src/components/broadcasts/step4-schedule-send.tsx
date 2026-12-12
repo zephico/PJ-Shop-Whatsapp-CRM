@@ -15,11 +15,18 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { ArrowLeft, Send, Loader2, Users, Save } from 'lucide-react';
+import { isMarketingCategory } from '@/lib/marketing/consent';
+import {
+  countSegmentContacts,
+  describeSegment,
+  type SegmentFilters,
+} from '@/lib/marketing/segments';
 
 interface AudienceConfig {
   type: string;
   tagIds?: string[];
   csvContacts?: { phone: string; name?: string }[];
+  segment?: SegmentFilters;
 }
 
 interface Step4Props {
@@ -70,6 +77,8 @@ export function Step4ScheduleSend({
           setEstimatedReach(uniqueIds.size);
         } else if (audience.type === 'csv' && audience.csvContacts) {
           setEstimatedReach(audience.csvContacts.length);
+        } else if (audience.type === 'segment') {
+          setEstimatedReach(await countSegmentContacts(supabase, audience.segment ?? {}));
         } else {
           setEstimatedReach(0);
         }
@@ -88,7 +97,10 @@ export function Step4ScheduleSend({
         ? `Tags (${audience.tagIds?.length ?? 0} selected)`
         : audience.type === 'csv'
           ? 'CSV Upload'
-          : 'Custom';
+          : audience.type === 'segment'
+            ? `Segment: ${describeSegment(audience.segment ?? {})}`
+            : 'Custom';
+  const isMarketing = isMarketingCategory(template.category);
 
   return (
     <div className="space-y-6">
@@ -140,6 +152,13 @@ export function Step4ScheduleSend({
             <p className="text-foreground">{template.language ?? 'en_US'}</p>
           </div>
         </div>
+        {isMarketing && (
+          <p className="text-xs text-muted-foreground">
+            Marketing template: only contacts who opted in and are under the
+            monthly marketing limit will receive it. Reach above is before that
+            filter.
+          </p>
+        )}
       </div>
 
       {/* Processing overlay */}

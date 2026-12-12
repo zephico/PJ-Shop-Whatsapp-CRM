@@ -32,14 +32,21 @@ if (missing.length > 0) {
   process.exit(1)
 }
 
+// Optional: written only when set. CRON_SECRET guards the scheduled
+// endpoints (/api/gold-rates/alerts/cron, /api/automations/cron).
+const OPTIONAL_VARS = ['CRON_SECRET', 'AUTOMATION_CRON_SECRET']
+
 const envPath = path.join(process.cwd(), '.env.production')
-const lines = REQUIRED_VARS.map((name) => `${name}=${process.env[name].trim()}`)
+const presentOptional = OPTIONAL_VARS.filter((name) => process.env[name]?.trim())
+const lines = [...REQUIRED_VARS, ...presentOptional].map(
+  (name) => `${name}=${process.env[name].trim()}`,
+)
 fs.writeFileSync(
   envPath,
   `# generated at amplify build — do not commit\n${lines.join('\n')}\n`,
 )
 console.log(
   '[write-production-env] Wrote',
-  REQUIRED_VARS.length,
+  lines.length,
   'vars to .env.production',
 )

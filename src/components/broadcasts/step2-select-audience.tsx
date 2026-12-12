@@ -3,6 +3,12 @@
 import { useEffect, useState, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { CustomField, Tag } from '@/types';
+import type { AudienceConfig } from '@/hooks/use-broadcast-sending';
+import {
+  cleanSegmentFilters,
+  countSegmentContacts,
+  type SegmentFilters,
+} from '@/lib/marketing/segments';
 import { Button } from '@/components/ui/button';
 import {
   Users,
@@ -13,9 +19,11 @@ import {
   ArrowRight,
   ArrowLeft,
   X,
+  Gem,
+  ShieldCheck,
 } from 'lucide-react';
 
-type AudienceType = 'all' | 'tags' | 'custom_field' | 'csv';
+type AudienceType = AudienceConfig['type'];
 type CustomFieldOperator = 'is' | 'is_not' | 'contains';
 
 interface CustomFieldFilter {
@@ -24,17 +32,11 @@ interface CustomFieldFilter {
   value: string;
 }
 
-interface AudienceConfig {
-  type: AudienceType;
-  tagIds?: string[];
-  customField?: CustomFieldFilter;
-  csvContacts?: { phone: string; name?: string }[];
-  excludeTagIds?: string[];
-}
-
 interface Step2Props {
   audience: AudienceConfig;
   onUpdate: (audience: AudienceConfig) => void;
+  /** Marketing templates only reach opted-in contacts (doc #03). */
+  isMarketing?: boolean;
   onNext: () => void;
   onBack: () => void;
 }
@@ -69,7 +71,39 @@ const audienceOptions: {
     description: 'Upload a list of phone numbers',
     icon: Upload,
   },
+  {
+    type: 'segment',
+    label: 'Customer Segment',
+    description: 'Spend, lapsed buyers, birthdays, gold alert subscribers…',
+    icon: Gem,
+  },
 ];
+
+const ID_CHUNK = 200;
+
+/** How many of `ids` have opted in to marketing (null ids = all contacts). */
+async function countOptedIn(
+  supabase: ReturnType<typeof createClient>,
+  ids: string[] | null,
+): Promise<number> {
+  if (ids === null) {
+    const { count } = await supabase
+      .from('contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('marketing_opt_in', true);
+    return count ?? 0;
+  }
+  let total = 0;
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const { count } = await supabase
+      .from('contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('marketing_opt_in', true)
+      .in('id', ids.slice(i, i + ID_CHUNK));
+    total += count ?? 0;
+  }
+  return total;
+}
 
 const OPERATOR_OPTIONS: { value: CustomFieldOperator; label: string }[] = [
   { value: 'is', label: 'is' },
@@ -80,9 +114,11 @@ const OPERATOR_OPTIONS: { value: CustomFieldOperator; label: string }[] = [
 export function Step2SelectAudience({
   audience,
   onUpdate,
+  isMarketing = false,
   onNext,
   onBack,
 }: Step2Props) {
+  const [optedInCount, setOptedInCount] = useState<number | null>(null);
   const [tags, setTags] = useState<Tag[]>([]);
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
@@ -105,6 +141,32 @@ export function Step2SelectAudience({
     }
     fetchTags();
   }, []);
+
+  // Categories seen in imported purchases, as suggestions for the
+  // "Bought category" segment filter. RLS scopes this to the account.
+  const [purchaseCategories, setPurchaseCategories] = useState<string[]>([]);
+  useEffect(() => {
+    if (audience.type !== 'segment') return;
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from('purchases')
+        .select('category')
+        .not('category', 'is', null)
+        .limit(5000);
+      if (cancelled) return;
+      const seen = new Map<string, string>();
+      for (const row of (data ?? []) as { category: string | null }[]) {
+        const c = row.category?.trim();
+        if (c && !seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c);
+      }
+      setPurchaseCategories([...seen.values()].sort((a, b) => a.localeCompare(b)));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [audience.type]);
 
   // Lazy-load custom fields only when that audience type is active.
   useEffect(() => {
@@ -166,6 +228,17 @@ export function Step2SelectAudience({
         audience.csvContacts.length > 0
       ) {
         setEstimatedCount(audience.csvContacts.length);
+        setOptedInCount(null);
+        return;
+      } else if (audience.type === 'segment') {
+        const segment = audience.segment ?? {};
+        const total = await countSegmentContacts(supabase, segment);
+        setEstimatedCount(total);
+        setOptedInCount(
+          isMarketing
+            ? await countSegmentContacts(supabase, { ...segment, opted_in_only: true })
+            : null,
+        );
         return;
       } else {
         // Partially-configured audience — wait for the user to finish.
@@ -188,6 +261,7 @@ export function Step2SelectAudience({
           (id) => !excludeSet?.has(id),
         );
         setEstimatedCount(effective.length);
+        setOptedInCount(isMarketing ? await countOptedIn(supabase, effective) : null);
       } else {
         // "All" — fetch the total, then subtract exclude set if any.
         const { count } = await supabase
@@ -195,6 +269,8 @@ export function Step2SelectAudience({
           .select('*', { count: 'exact', head: true });
         const total = count ?? 0;
         setEstimatedCount(excludeSet ? Math.max(0, total - excludeSet.size) : total);
+        // Opted-in estimate ignores excludes for "all" (upper bound).
+        setOptedInCount(isMarketing ? await countOptedIn(supabase, null) : null);
       }
     } finally {
       setLoadingCount(false);
@@ -205,6 +281,8 @@ export function Step2SelectAudience({
     audience.customField,
     audience.csvContacts,
     audience.excludeTagIds,
+    audience.segment,
+    isMarketing,
   ]);
 
   useEffect(() => {
@@ -236,6 +314,67 @@ export function Step2SelectAudience({
     onUpdate({ ...audience, customField: { ...prev, ...patch } });
   }
 
+  function updateSegment(patch: Partial<SegmentFilters>) {
+    onUpdate({
+      ...audience,
+      segment: cleanSegmentFilters({ ...(audience.segment ?? {}), ...patch }),
+    });
+  }
+
+  const segment = audience.segment ?? {};
+  const numberInput = (
+    key: 'min_total_spent' | 'max_total_spent' | 'lapsed_months' | 'purchased_within_months',
+    placeholder: string,
+  ) => (
+    <input
+      type="number"
+      min={0}
+      value={segment[key] ?? ''}
+      onChange={(e) =>
+        updateSegment({
+          [key]: e.target.value === '' ? undefined : Number(e.target.value),
+        } as Partial<SegmentFilters>)
+      }
+      placeholder={placeholder}
+      className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
+    />
+  );
+  const textInput = (
+    key: 'city' | 'preferred_metal' | 'loyalty_tier' | 'purchase_category',
+    placeholder: string,
+    list?: string,
+  ) => (
+    <input
+      type="text"
+      list={list}
+      value={segment[key] ?? ''}
+      onChange={(e) => updateSegment({ [key]: e.target.value } as Partial<SegmentFilters>)}
+      placeholder={placeholder}
+      className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
+    />
+  );
+  const checkbox = (
+    key:
+      | 'opted_in_only'
+      | 'has_purchased'
+      | 'birthday_this_month'
+      | 'anniversary_this_month'
+      | 'gold_alert_subscribers',
+    label: string,
+  ) => (
+    <label className="flex items-center gap-2 text-sm text-foreground">
+      <input
+        type="checkbox"
+        checked={segment[key] === true}
+        onChange={(e) =>
+          updateSegment({ [key]: e.target.checked || undefined } as Partial<SegmentFilters>)
+        }
+        className="h-4 w-4 accent-primary"
+      />
+      {label}
+    </label>
+  );
+
   const isValid =
     audience.type === 'all' ||
     (audience.type === 'tags' && audience.tagIds && audience.tagIds.length > 0) ||
@@ -244,7 +383,8 @@ export function Step2SelectAudience({
       audience.customField.value.length > 0) ||
     (audience.type === 'csv' &&
       audience.csvContacts &&
-      audience.csvContacts.length > 0);
+      audience.csvContacts.length > 0) ||
+    audience.type === 'segment';
 
   return (
     <div className="space-y-6">
@@ -275,6 +415,8 @@ export function Step2SelectAudience({
                       : undefined,
                   csvContacts:
                     option.type === 'csv' ? audience.csvContacts : undefined,
+                  segment:
+                    option.type === 'segment' ? audience.segment ?? {} : undefined,
                 })
               }
               className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-all ${
@@ -389,6 +531,66 @@ export function Step2SelectAudience({
         </div>
       )}
 
+      {audience.type === 'segment' && (
+        <div className="space-y-4 rounded-xl border border-border bg-card/50 p-4">
+          <div>
+            <p className="text-sm font-medium text-foreground">Customer Segment</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              All conditions must match. Spend and purchase dates come from the
+              billing CSV import (Contacts → Import purchases).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Total spent at least (₹)</p>
+              {numberInput('min_total_spent', 'e.g. 100000')}
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Total spent at most (₹)</p>
+              {numberInput('max_total_spent', 'Any')}
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Lapsed: no purchase in the last … months</p>
+              {numberInput('lapsed_months', 'e.g. 12')}
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Bought within the last … months</p>
+              {numberInput('purchased_within_months', 'Any')}
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">City</p>
+              {textInput('city', 'Any')}
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Preferred metal</p>
+              {textInput('preferred_metal', 'e.g. gold, diamond')}
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Loyalty tier</p>
+              {textInput('loyalty_tier', 'Any')}
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <p className="text-xs text-muted-foreground">
+                Bought category (comma-separated, any match)
+              </p>
+              {textInput('purchase_category', 'e.g. bridal, coin, diamond', 'segment-purchase-categories')}
+              <datalist id="segment-purchase-categories">
+                {purchaseCategories.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {checkbox('birthday_this_month', 'Birthday this month')}
+            {checkbox('anniversary_this_month', 'Anniversary this month')}
+            {checkbox('has_purchased', 'Has purchased before')}
+            {checkbox('gold_alert_subscribers', 'Gold rate alert subscribers')}
+            {checkbox('opted_in_only', 'Opted in to marketing only')}
+          </div>
+        </div>
+      )}
+
       {/* Exclude list — applies regardless of audience type */}
       <div className="rounded-xl border border-border bg-card/50 p-4">
         <div className="mb-3 flex items-center gap-2">
@@ -425,6 +627,28 @@ export function Step2SelectAudience({
           </div>
         )}
       </div>
+
+      {isMarketing && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+          <p className="text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">Marketing template.</span>{' '}
+            Meta allows it only for customers who opted in. Contacts who have
+            not opted in, or already got the monthly limit of marketing
+            messages, are skipped automatically.
+            {optedInCount !== null && estimatedCount !== null && (
+              <>
+                {' '}
+                <span className="font-medium text-foreground">
+                  About {Math.min(optedInCount, estimatedCount).toLocaleString()} of{' '}
+                  {estimatedCount.toLocaleString()}
+                </span>{' '}
+                have opted in.
+              </>
+            )}
+          </p>
+        </div>
+      )}
 
       {/* Audience Summary */}
       <div className="rounded-xl border border-border bg-card/50 p-4">

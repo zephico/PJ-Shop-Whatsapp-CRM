@@ -100,6 +100,12 @@ export interface Contact {
   avatar_url?: string;
   preferred_language?: "en" | "hi" | "gu" | null;
   conversation_state?: "AWAITING_LANGUAGE_SELECTION" | "MAIN_MENU" | null;
+  /** Marketing consent (migrations 032 / 037). Only opted-in contacts
+   *  may receive Marketing-category templates. */
+  marketing_opt_in?: boolean;
+  marketing_opt_in_at?: string | null;
+  marketing_opt_in_source?: string | null;
+  marketing_opt_out_at?: string | null;
   created_at: string;
   updated_at: string;
 }

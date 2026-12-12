@@ -10,6 +10,13 @@ import {
   phoneVariants,
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils'
+import { supabaseAdmin } from '@/lib/supabase/admin'
+import {
+  getMarketingEligibility,
+  ineligibleReasonLabel,
+  isMarketingCategory,
+  logMarketingSends,
+} from '@/lib/marketing/consent'
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -179,7 +186,48 @@ export async function POST(request: Request) {
     let sentCount = 0
     let failedCount = 0
 
+    // Marketing consent guard (requirements doc #03). Meta only allows
+    // marketing templates to opted-in customers; the browser already
+    // filters the audience, this is the server-side enforcement. A
+    // template with no local row is treated as marketing (strict).
+    const isMarketing = !templateRow || isMarketingCategory(templateRow.category)
+    const contactIdByPhone = new Map<string, string>()
+    const skipReasonByPhone = new Map<string, string>()
+    if (isMarketing) {
+      const phones = [...new Set(recipients.map((r) => r.phone))]
+      for (let i = 0; i < phones.length; i += 200) {
+        const { data: rows } = await supabase
+          .from('contacts')
+          .select('id, phone')
+          .eq('account_id', accountId)
+          .in('phone', phones.slice(i, i + 200))
+        for (const row of rows ?? []) contactIdByPhone.set(row.phone as string, row.id as string)
+      }
+      const eligibility = await getMarketingEligibility(
+        supabase,
+        accountId,
+        [...contactIdByPhone.values()],
+      )
+      for (const phone of phones) {
+        const contactId = contactIdByPhone.get(phone)
+        const verdict = contactId ? eligibility.get(contactId) : undefined
+        if (!verdict) {
+          skipReasonByPhone.set(phone, 'Skipped: not a saved contact, so no marketing opt-in')
+        } else if (!verdict.eligible && verdict.reason) {
+          skipReasonByPhone.set(phone, ineligibleReasonLabel(verdict.reason))
+        }
+      }
+    }
+    const marketingSends: Parameters<typeof logMarketingSends>[1] = []
+
     for (const recipient of recipients) {
+      const skipReason = skipReasonByPhone.get(recipient.phone)
+      if (skipReason) {
+        results.push({ phone: recipient.phone, status: 'failed', error: skipReason })
+        failedCount++
+        continue
+      }
+
       const sanitized = sanitizePhoneForMeta(recipient.phone)
 
       if (!isValidE164(sanitized)) {
@@ -232,6 +280,16 @@ export async function POST(request: Request) {
           whatsapp_message_id: sentMessageId,
         })
         sentCount++
+        const contactId = contactIdByPhone.get(recipient.phone)
+        if (isMarketing && contactId) {
+          marketingSends.push({
+            accountId,
+            contactId,
+            kind: 'broadcast',
+            templateName: template_name,
+            whatsappMessageId: sentMessageId,
+          })
+        }
       } else {
         console.error(
           `Failed to send broadcast to ${recipient.phone}:`,
@@ -245,6 +303,10 @@ export async function POST(request: Request) {
         failedCount++
       }
     }
+
+    // Service role: marketing_message_log has no client insert policy,
+    // so the cap cannot be reset from the browser.
+    await logMarketingSends(supabaseAdmin(), marketingSends)
 
     return NextResponse.json({
       success: true,
