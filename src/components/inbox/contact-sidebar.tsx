@@ -17,6 +17,7 @@ import {
   Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ContactConsent } from "@/components/contacts/contact-consent";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
 
@@ -173,6 +174,11 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
               </div>
             )}
           </div>
+
+          {/* Divider */}
+          <div className="my-4 border-t border-border" />
+
+          <ContactConsent key={contact.id} contactId={contact.id} />
 
           {/* Divider */}
           <div className="my-4 border-t border-border" />

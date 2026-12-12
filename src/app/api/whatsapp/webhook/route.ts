@@ -19,6 +19,7 @@ import {
   captureCustomerAcquisitionFromInbound,
   type WhatsAppMessageReferral,
 } from '@/lib/whatsapp/customer-acquisition'
+import { handleConsentInbound } from '@/lib/marketing/whatsapp-consent'
 import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
@@ -62,6 +63,12 @@ interface WhatsAppMessage {
     button_reply?: { id: string; title: string }
     list_reply?: { id: string; title: string; description?: string }
   }
+  /**
+   * Set when the customer taps a quick-reply button on a TEMPLATE
+   * message (e.g. "Stop alerts" on the gold rate alert). `text` is the
+   * button label; `payload` is the send-time payload or the label.
+   */
+  button?: { payload?: string; text?: string }
   /** Present when the customer swipe-replies to one of our messages. */
   context?: { id: string }
   /** Present on the first inbound message after a Meta ad/post click. */
@@ -821,9 +828,29 @@ async function processMessage(
   const humanMode = isHumanModeActive(
     (conversation as { human_mode_until?: string | null }).human_mode_until,
   )
-  let phase1Handled = false
+  // Consent first, even in human mode: STOP / START keywords, the
+  // "Stop alerts" template button and the opt-in / rate-alert buttons
+  // must always be honoured, and never reach the menu bot.
+  let consentHandled = false
   try {
-    if (!humanMode) phase1Handled = await handlePhase1AutoReply({
+    consentHandled = await handleConsentInbound({
+      accountId,
+      userId: configOwnerUserId,
+      conversationId: conversation.id,
+      contactId: contactRecord.id,
+      text: contentText ?? message.text?.body ?? null,
+      interactiveReplyId,
+    })
+  } catch (error) {
+    console.error('[consent] inbound handling failed:', {
+      conversationId: conversation.id,
+      contactId: contactRecord.id,
+      error: error instanceof Error ? error.message : error,
+    })
+  }
+  let phase1Handled = consentHandled
+  try {
+    if (!humanMode && !consentHandled) phase1Handled = await handlePhase1AutoReply({
       accountId,
       userId: configOwnerUserId,
       conversationId: conversation.id,
@@ -847,7 +874,7 @@ async function processMessage(
     })
   }
 
-  const flowResult = phase1Handled || humanMode
+  const flowResult = phase1Handled || humanMode || consentHandled
     ? { consumed: true }
     : await dispatchInboundToFlows({
         accountId,
@@ -1246,6 +1273,14 @@ async function parseMessageContent(
       }
       return { ...empty, contentText: '[Interactive reply]' }
     }
+
+    case 'button':
+      // Template quick-reply tap. Stored as text (the label) so the
+      // inbox shows it and consent keywords like "Stop alerts" match.
+      return {
+        ...empty,
+        contentText: message.button?.text || message.button?.payload || '[Button reply]',
+      }
 
     default:
       return {

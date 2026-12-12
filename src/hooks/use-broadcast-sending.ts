@@ -4,6 +4,14 @@ import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { Contact, MessageTemplate } from '@/types';
+import {
+  getMarketingEligibility,
+  isMarketingCategory,
+} from '@/lib/marketing/consent';
+import {
+  fetchSegmentContacts,
+  type SegmentFilters,
+} from '@/lib/marketing/segments';
 
 export type CustomFieldOperator = 'is' | 'is_not' | 'contains';
 
@@ -14,8 +22,10 @@ export interface CustomFieldFilter {
 }
 
 export interface AudienceConfig {
-  type: 'all' | 'tags' | 'custom_field' | 'csv';
+  type: 'all' | 'tags' | 'custom_field' | 'csv' | 'segment';
   tagIds?: string[];
+  /** Customer segment (spend, lapsed, birthday month, ...). */
+  segment?: SegmentFilters;
   customField?: CustomFieldFilter;
   csvContacts?: { phone: string; name?: string }[];
   /** Contacts carrying any of these tags are subtracted from the result. */
@@ -87,7 +97,8 @@ function parseAudienceFilter(
     type !== 'all' &&
     type !== 'tags' &&
     type !== 'custom_field' &&
-    type !== 'csv'
+    type !== 'csv' &&
+    type !== 'segment'
   ) {
     return null;
   }
@@ -97,6 +108,10 @@ function parseAudienceFilter(
       ? (filter.tagIds as string[])
       : undefined,
     customField: filter.customField as CustomFieldFilter | undefined,
+    segment:
+      filter.segment && typeof filter.segment === 'object'
+        ? (filter.segment as SegmentFilters)
+        : undefined,
     excludeTagIds: Array.isArray(filter.excludeTagIds)
       ? (filter.excludeTagIds as string[])
       : undefined,
@@ -406,6 +421,8 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       contacts = await resolveCustomFieldAudience(supabase, audience.customField);
     } else if (audience.type === 'csv' && audience.csvContacts) {
       contacts = await upsertCsvContacts(supabase, audience.csvContacts);
+    } else if (audience.type === 'segment' && audience.segment) {
+      contacts = await fetchSegmentContacts(supabase, audience.segment);
     }
 
     // Apply exclude tags (works across all contact-derived audience
@@ -578,8 +595,25 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       audienceFilter,
       variables,
       headerMediaUrl,
-      contacts,
     } = params;
+    let { contacts } = params;
+
+    // Marketing consent (requirements doc #03): drop contacts who have
+    // not opted in or hit the monthly cap before creating recipients.
+    // The broadcast API enforces the same rule server-side.
+    if (isMarketingCategory(template.category)) {
+      const eligibility = await getMarketingEligibility(
+        supabase,
+        accountId,
+        contacts.map((c) => c.id),
+      );
+      contacts = contacts.filter((c) => eligibility.get(c.id)?.eligible);
+      if (contacts.length === 0) {
+        throw new Error(
+          'No one in this audience can receive a marketing message: they have not opted in or reached the monthly limit.',
+        );
+      }
+    }
 
     setProgress(10);
     const { data: broadcast, error: broadcastError } = await supabase
@@ -708,6 +742,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           type: payload.audience.type,
           tagIds: payload.audience.tagIds,
           customField: payload.audience.customField,
+          segment: payload.audience.segment,
           excludeTagIds: payload.audience.excludeTagIds,
         },
         variables: payload.variables,

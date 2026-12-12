@@ -2,7 +2,9 @@ import { format, isValid, parse } from 'date-fns'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { engineSendInteractiveButtons, engineSendInteractiveList, engineSendText } from '@/lib/flows/meta-send'
 import { getLatestGoldRates } from '@/lib/whatsapp/external-gold-rates'
+import { ALERT_RATE_SLOTS, rateKey } from '@/lib/gold-alerts/plan'
 import { handleWebsiteEnquiryFromInbound } from '@/lib/whatsapp/website-enquiry'
+import { maybeAskMarketingOptIn, maybeOfferGoldAlerts } from '@/lib/marketing/whatsapp-consent'
 
 type PreferredLanguage = 'en' | 'hi' | 'gu'
 type ConversationState =
@@ -484,32 +486,31 @@ function formatGoldRatesMessage(
   language: PreferredLanguage,
   rates: Awaited<ReturnType<typeof getLatestGoldRates>>
 ): string {
-  const line22 =
-    rates.rate22k
-      ? `22K Gold: ${formatInr(rates.rate22k.rate_per_gram)}/gram`
-      : language === 'hi'
-        ? '22K Gold: उपलब्ध नहीं'
-        : language === 'gu'
-          ? '22K Gold: ઉપલબ્ધ નથી'
-          : '22K Gold: unavailable'
+  const heading = language === 'hi' ? 'आज के rates:' : language === 'gu' ? 'આજના rates:' : "Today's rates:"
+  const unavailable = language === 'hi' ? 'उपलब्ध नहीं' : language === 'gu' ? 'ઉપલબ્ધ નથી' : 'unavailable'
+  const note =
+    language === 'hi'
+      ? 'Rates में making charges और GST शामिल नहीं हैं.'
+      : language === 'gu'
+        ? 'Rates માં making charges અને GST સામેલ નથી.'
+        : 'Rates exclude making charges and GST.'
 
-  const silver =
-    rates.rateSilver
-      ? `Silver: ${formatInr(rates.rateSilver.rate_per_gram)}/gram`
-      : language === 'hi'
-        ? 'Silver: उपलब्ध नहीं'
-        : language === 'gu'
-          ? 'Silver: ઉપલબ્ધ નથી'
-          : 'Silver: unavailable'
-
-  switch (language) {
-    case 'hi':
-      return `आज के rates:\n${line22}\n${silver}`
-    case 'gu':
-      return `આજના rates:\n${line22}\n${silver}`
-    default:
-      return `Today's rates:\n${line22}\n${silver}`
+  // Every board rate the feed has, in website order (requirements doc #08).
+  const byKey = new Map<string, number>()
+  for (const row of rates.all ?? []) {
+    const key = rateKey(row.metal, row.purity_label)
+    if (!byKey.has(key) && Number.isFinite(row.rate_per_gram)) byKey.set(key, row.rate_per_gram)
   }
+  if (rates.rate22k) byKey.set(rateKey('gold', '22K'), rates.rate22k.rate_per_gram)
+  if (rates.rateSilver) byKey.set(rateKey('silver', '999'), rates.rateSilver.rate_per_gram)
+
+  const lines = ALERT_RATE_SLOTS.filter((slot) => byKey.has(rateKey(slot.metal, slot.purity))).map(
+    (slot) => `${slot.label}: ${formatInr(byKey.get(rateKey(slot.metal, slot.purity))!)}/gram`,
+  )
+  if (!byKey.has(rateKey('gold', '22K'))) lines.unshift(`22K Gold: ${unavailable}`)
+  if (!lines.some((l) => l.startsWith('Silver'))) lines.push(`Silver: ${unavailable}`)
+
+  return `${heading}\n${lines.join('\n')}\n\n${note}`
 }
 
 async function updateContactState(
@@ -1379,6 +1380,12 @@ export async function handlePhase1AutoReply(
         last_menu_type: 'post_browse',
         last_menu_sent_at: new Date().toISOString(),
       })
+      await maybeAskMarketingOptIn({
+        accountId: args.accountId,
+        userId: args.userId,
+        conversationId: args.conversationId,
+        contactId: args.contactId,
+      })
       return true
     }
 
@@ -1407,6 +1414,12 @@ export async function handlePhase1AutoReply(
       conversation_state: 'FLOW_COMPLETED',
       last_menu_type: 'post_gold_rate',
       last_menu_sent_at: new Date().toISOString(),
+    })
+    await maybeOfferGoldAlerts({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
     })
     return true
   }
