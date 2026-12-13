@@ -9,6 +9,9 @@ export type GoldAlertFrequency = 'daily' | 'weekly' | 'big_move'
 
 export const GOLD_ALERT_FREQUENCIES: GoldAlertFrequency[] = ['daily', 'weekly', 'big_move']
 
+/** Who gets the daily alert: rate-alert subscribers, or every opted-in contact. */
+export type GoldAlertAudience = 'subscribers' | 'all_opted_in'
+
 export interface GoldAlertSettings {
   enabled: boolean
   template_name: string | null
@@ -16,6 +19,9 @@ export interface GoldAlertSettings {
   big_move_threshold: number
   send_hour_ist: number
   weekly_day: number
+  audience?: GoldAlertAudience
+  /** "Latest catalog" link for the template's URL button. */
+  catalog_url?: string | null
 }
 
 export interface SubscriptionForPlan {
@@ -181,11 +187,117 @@ export function buildAlertTemplateParams(
 
 /** Suggested template text shown in Settings for submission to Meta. */
 export const SUGGESTED_GOLD_ALERT_TEMPLATE = {
-  name: 'gold_rate_alert',
+  name: 'gold_rate_daily',
   category: 'MARKETING',
+  header: "Image: today's new design (any sample jewellery photo for approval)",
   body:
     "Today's rates at Pradeep Jewellers ({{1}})\n\n" +
     ALERT_RATE_SLOTS.map((s, i) => `${s.label}: {{${i + 2}}}/g`).join('\n') +
+    "\n\n✨ Above: one of our newest designs. Tap below for the full catalog." +
     '\n\nRates exclude making charges and GST.',
-  buttons: ['Chat now', 'Stop alerts'],
+  buttons: ['URL "View catalog" → https://pradeepjewellers.in/{{1}}', 'Quick reply "Chat now"', 'Quick reply "Stop alerts"'],
 } as const
+
+// ---- daily campaign: design rotation and catalog link -------------
+
+export interface CampaignDesign {
+  id: string
+  image_url: string
+  title: string | null
+  active: boolean
+  last_shown_on: string | null
+  created_at: string
+}
+
+/**
+ * Today's design for the image header. Every send on one IST day shows
+ * the same design: one already shown today wins; otherwise the active
+ * design shown least recently (never-shown first, then oldest upload).
+ */
+export function pickDesignForDay<T extends CampaignDesign>(
+  designs: T[],
+  today: string,
+): T | null {
+  const active = designs.filter((d) => d.active && d.image_url)
+  const shownToday = active.find((d) => d.last_shown_on === today)
+  if (shownToday) return shownToday
+  return (
+    [...active].sort((a, b) => {
+      if (a.last_shown_on !== b.last_shown_on) {
+        if (a.last_shown_on == null) return -1
+        if (b.last_shown_on == null) return 1
+        return a.last_shown_on < b.last_shown_on ? -1 : 1
+      }
+      return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0
+    })[0] ?? null
+  )
+}
+
+/**
+ * Send-time values for URL buttons with a {{1}} suffix. Meta fixes the
+ * button's base URL at approval ("https://shop.in/{{1}}"), so the
+ * catalog link must start with that base; the rest becomes the suffix.
+ */
+export function catalogButtonParams(
+  buttons: ReadonlyArray<{ type: string; url?: string; example?: string }> | null | undefined,
+  catalogUrl: string | null | undefined,
+): Record<number, string> {
+  const out: Record<number, string> = {}
+  ;(buttons ?? []).forEach((b, i) => {
+    if (b.type !== 'URL' || !b.url || !b.url.includes('{{1}}')) return
+    const base = b.url.slice(0, b.url.indexOf('{{1}}'))
+    const link = catalogUrl?.trim()
+    if (!link) {
+      // No catalog set: fall back to the approval example, if any.
+      const example = b.example?.trim()
+      const suffix = example?.startsWith(base) ? example.slice(base.length) : example
+      if (!suffix) {
+        throw new Error('The template has a catalog link button — set the catalog link in Settings')
+      }
+      out[i] = suffix
+      return
+    }
+    if (!link.startsWith(base)) {
+      throw new Error(`Catalog link must start with ${base} (the button URL approved by Meta)`)
+    }
+    const suffix = link.slice(base.length)
+    if (!suffix) throw new Error(`Catalog link needs a page after ${base}`)
+    out[i] = suffix
+  })
+  return out
+}
+
+// ---- "what is today's rate?" typed by a customer ------------------
+
+const RATE_WORD = /\b(rates?|bhaa?v|bhaw|bhavo)\b|भाव|रेट|ભાવ|રેટ/
+/** "price" also asks about products ("price of this necklace"), so it needs more context. */
+const PRICE_WORD = /\b(prices?|daam)\b|दाम|कीमत|કિંમત/
+const METAL_WORD =
+  /\b(gold|silver|sona|sone|sonu|sonum|chandi|chaandi|22k|24k|18k|22 ?kt|24 ?kt|22 ?carat|24 ?carat)\b|सोना|सोने|सोन|चांदी|चाँदी|સોના|સોનું|સોનુ|ચાંદી/
+const TODAY_WORD = /\b(today'?s?|aaj|aj|todays|current|latest)\b|आज|આજ/
+const BARE_RATE = /^(rates?|bhaa?v|today'?s? rates?|भाव|रेट|ભાવ|રેટ)[\s?!.]*$/
+
+/**
+ * True when a short typed message asks for today's gold / silver rate,
+ * in English, Hinglish, Hindi or Gujarati. Long messages are left to
+ * staff (they are usually specific enquiries, not a rate check).
+ */
+export function isRateQuestion(text: string | null | undefined): boolean {
+  const t = (text ?? '').toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim()
+  if (!t || t.length > 80) return false
+  if (BARE_RATE.test(t)) return true
+  if (RATE_WORD.test(t)) return METAL_WORD.test(t) || TODAY_WORD.test(t)
+  if (PRICE_WORD.test(t) && METAL_WORD.test(t)) {
+    // "gold price today", "aaj sone ka daam" — but not "price of this gold ring".
+    return TODAY_WORD.test(t) || t.split(' ').length <= 3
+  }
+  return false
+}
+
+/** Reply language from the script of the message, for contacts with no language yet. */
+export function languageFromScript(text: string | null | undefined): 'en' | 'hi' | 'gu' {
+  const t = text ?? ''
+  if (/[\u0A80-\u0AFF]/.test(t)) return 'gu'
+  if (/[\u0900-\u097F]/.test(t)) return 'hi'
+  return 'en'
+}

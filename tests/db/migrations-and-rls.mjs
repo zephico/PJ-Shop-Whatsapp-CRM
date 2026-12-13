@@ -148,11 +148,18 @@ threw = false; try { await q(`INSERT INTO gold_rate_alert_settings(account_id, e
 check('agent cannot change gold alert settings (admin only)', threw)
 await q(`INSERT INTO gold_rate_subscriptions(account_id, contact_id, frequency) VALUES ($1,$2,'weekly')`, [accA, c1])
 check('agent can manage subscriptions', true)
+threw = false; try { await q(`INSERT INTO gold_rate_campaign_designs(account_id, image_url) VALUES ($1, 'https://x/a.jpg')`, [accA]) } catch { threw = true }
+check('agent cannot add campaign designs (admin only)', threw)
+await db.exec(`RESET ROLE`)
+threw = false; try { await q(`INSERT INTO gold_rate_alert_settings(account_id, audience) VALUES ($1, 'everyone')`, [accA]) } catch { threw = true }
+check('audience accepts only subscribers / all_opted_in', threw)
+await db.exec(`SET ROLE authenticated`)
 check('gold_alert_subscribers segment → c1', JSON.stringify(await seg({ gold_alert_subscribers: true })) === JSON.stringify([c1]))
 
 await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
 check('owner B segment sees only B contacts', JSON.stringify(await seg({})) === JSON.stringify([cB]))
 check('owner B cannot read A subscriptions', (await q(`SELECT 1 FROM gold_rate_subscriptions`)).length === 0)
+check('owner B cannot read A designs', (await q(`SELECT 1 FROM gold_rate_campaign_designs`)).length === 0)
 const r = await one(`SELECT refresh_purchase_summary($1, $2::uuid[]) n`, [accA, [c1]])
 check('B cannot recompute A totals through the function (RLS applies)', r.n === 0, `n=${r.n}`)
 await db.exec(`RESET ROLE`)

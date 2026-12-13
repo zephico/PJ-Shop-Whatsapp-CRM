@@ -8,6 +8,8 @@ const DEFAULTS = {
   big_move_threshold: 100,
   send_hour_ist: 10,
   weekly_day: 1,
+  audience: 'subscribers' as 'subscribers' | 'all_opted_in',
+  catalog_url: null as string | null,
 }
 
 /** GET: settings, subscriber counts by frequency, and the last runs. */
@@ -15,7 +17,7 @@ export async function GET() {
   try {
     const { supabase, accountId } = await getCurrentAccount()
 
-    const [{ data: settings }, { data: subs }, { data: runs }] = await Promise.all([
+    const [{ data: settings }, { data: subs }, { data: runs }, { count: optedIn }] = await Promise.all([
       supabase.from('gold_rate_alert_settings').select('*').eq('account_id', accountId).maybeSingle(),
       supabase
         .from('gold_rate_subscriptions')
@@ -28,6 +30,11 @@ export async function GET() {
         .eq('account_id', accountId)
         .order('created_at', { ascending: false })
         .limit(10),
+      supabase
+        .from('contacts')
+        .select('id', { count: 'exact', head: true })
+        .eq('account_id', accountId)
+        .eq('marketing_opt_in', true),
     ])
 
     const subscribers = { daily: 0, weekly: 0, big_move: 0 }
@@ -39,6 +46,7 @@ export async function GET() {
     return NextResponse.json({
       settings: settings ?? { account_id: accountId, ...DEFAULTS },
       subscribers,
+      optedIn: optedIn ?? 0,
       runs: runs ?? [],
     })
   } catch (err) {
@@ -78,6 +86,20 @@ export async function PUT(request: Request) {
     if (weeklyDay == null) {
       return NextResponse.json({ error: 'Weekly day must be 0 (Sun) to 6 (Sat)' }, { status: 400 })
     }
+    const audience = body.audience === 'all_opted_in' ? 'all_opted_in' : 'subscribers'
+    let catalogUrl: string | null = null
+    if (typeof body.catalog_url === 'string' && body.catalog_url.trim()) {
+      catalogUrl = body.catalog_url.trim()
+      let parsed: URL | null = null
+      try {
+        parsed = new URL(catalogUrl)
+      } catch {
+        parsed = null
+      }
+      if (!parsed || parsed.protocol !== 'https:') {
+        return NextResponse.json({ error: 'Catalog link must be a full https:// address' }, { status: 400 })
+      }
+    }
     if (body.enabled === true && !templateName) {
       return NextResponse.json({ error: 'Choose an approved template before enabling alerts' }, { status: 400 })
     }
@@ -93,6 +115,8 @@ export async function PUT(request: Request) {
           big_move_threshold: threshold,
           send_hour_ist: sendHour,
           weekly_day: weeklyDay,
+          audience,
+          catalog_url: catalogUrl,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'account_id' },

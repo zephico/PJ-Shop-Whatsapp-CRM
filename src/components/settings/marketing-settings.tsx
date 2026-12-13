@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Coins, FileUp, Gauge, Loader2, Send, ShieldCheck } from "lucide-react";
+import { Coins, Copy, FileUp, Gauge, ImagePlus, Loader2, Megaphone, Send, ShieldCheck, Trash2 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
+import { uploadAccountMedia, MEDIA_MAX_BYTES_BY_KIND } from "@/lib/storage/upload-media";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +40,8 @@ export function MarketingSettings() {
       />
       <MarketingCapCard />
       <GoldAlertsCard />
+      <CampaignDesignsCard />
+      <ShareRatesLinkCard />
       <PurchaseImportCard />
     </section>
   );
@@ -145,6 +148,8 @@ interface GoldSettings {
   big_move_threshold: number;
   send_hour_ist: number;
   weekly_day: number;
+  audience: "subscribers" | "all_opted_in";
+  catalog_url: string | null;
 }
 
 interface AlertRun {
@@ -165,6 +170,7 @@ function GoldAlertsCard() {
   const { canEditSettings } = useAuth();
   const [settings, setSettings] = useState<GoldSettings | null>(null);
   const [subscribers, setSubscribers] = useState({ daily: 0, weekly: 0, big_move: 0 });
+  const [optedIn, setOptedIn] = useState(0);
   const [runs, setRuns] = useState<AlertRun[]>([]);
   const [templates, setTemplates] = useState<{ name: string; language: string; status: string | null }[]>([]);
   const [saving, setSaving] = useState(false);
@@ -175,8 +181,14 @@ function GoldAlertsCard() {
     const res = await fetch("/api/gold-rates/alerts/settings");
     if (!res.ok) return;
     const data = await res.json();
-    setSettings({ ...data.settings, big_move_threshold: Number(data.settings.big_move_threshold) });
+    setSettings({
+      ...data.settings,
+      audience: data.settings.audience ?? "subscribers",
+      catalog_url: data.settings.catalog_url ?? null,
+      big_move_threshold: Number(data.settings.big_move_threshold),
+    });
     setSubscribers(data.subscribers);
+    setOptedIn(data.optedIn ?? 0);
     setRuns(data.runs);
   }, []);
 
@@ -295,8 +307,9 @@ function GoldAlertsCard() {
                   <summary className="cursor-pointer">Suggested template to submit to Meta</summary>
                   <div className="mt-2 space-y-1 rounded-lg border border-border bg-muted/50 p-3">
                     <p>
-                      Name <code>{SUGGESTED_GOLD_ALERT_TEMPLATE.name}</code>, category Marketing,
-                      quick-reply buttons: {SUGGESTED_GOLD_ALERT_TEMPLATE.buttons.join(", ")}.
+                      Name <code>{SUGGESTED_GOLD_ALERT_TEMPLATE.name}</code>, category Marketing.
+                      Header: {SUGGESTED_GOLD_ALERT_TEMPLATE.header}. Buttons:{" "}
+                      {SUGGESTED_GOLD_ALERT_TEMPLATE.buttons.join(", ")}.
                       Variables: {"{{1}}"} date, then {ALERT_RATE_SLOTS.map((r, i) => `{{${i + 2}}} ${r.label}`).join(", ")}.
                       Rates the feed does not have show as N/A. An older template with only
                       4 variables ({"{{1}}"} date, {"{{2}}"} 22K, {"{{3}}"} 24K, {"{{4}}"} silver) still works.
@@ -306,6 +319,37 @@ function GoldAlertsCard() {
                     </pre>
                   </div>
                 </details>
+              </div>
+              <div className="grid gap-2 sm:col-span-2">
+                <Label className="text-muted-foreground">Who gets the daily rates</Label>
+                <select
+                  className={selectClass}
+                  disabled={disabled}
+                  value={settings.audience}
+                  onChange={(e) => patch({ audience: e.target.value as GoldSettings["audience"] })}
+                >
+                  <option value="subscribers">Only customers who asked for rate alerts</option>
+                  <option value="all_opted_in">
+                    Every customer who agreed to offers ({optedIn} today)
+                  </option>
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  Customers who tap &quot;Stop alerts&quot; or reply STOP are never sent again.
+                </p>
+              </div>
+              <div className="grid gap-2 sm:col-span-2">
+                <Label className="text-muted-foreground">Latest catalog link</Label>
+                <Input
+                  type="url"
+                  placeholder="https://pradeepjewellers.in/jewellery"
+                  disabled={disabled}
+                  value={settings.catalog_url ?? ""}
+                  onChange={(e) => patch({ catalog_url: e.target.value || null })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Opens from the template&apos;s &quot;View catalog&quot; button. It must start with
+                  the button address Meta approved.
+                </p>
               </div>
               <div className="grid gap-2">
                 <Label className="text-muted-foreground">Big move threshold (₹/g, 22K)</Label>
@@ -395,6 +439,205 @@ function GoldAlertsCard() {
               </div>
             )}
           </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+interface CampaignDesign {
+  id: string;
+  image_url: string;
+  title: string | null;
+  active: boolean;
+  last_shown_on: string | null;
+  times_shown: number;
+}
+
+/** "New designs" shown one per day as the daily alert's image. */
+function CampaignDesignsCard() {
+  const { canEditSettings } = useAuth();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [designs, setDesigns] = useState<CampaignDesign[] | null>(null);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/gold-rates/alerts/designs");
+    if (!res.ok) return;
+    const data = await res.json();
+    setDesigns(data.designs);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function onFile(file: File) {
+    if (!/^image\/(jpeg|png)$/.test(file.type)) {
+      toast.error("Use a JPEG or PNG photo.");
+      return;
+    }
+    if (file.size > MEDIA_MAX_BYTES_BY_KIND.image) {
+      toast.error("Photos must be 5 MB or smaller.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { publicUrl } = await uploadAccountMedia("chat-media", file);
+      const res = await fetch("/api/gold-rates/alerts/designs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image_url: publicUrl, title }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not save the design");
+      setTitle("");
+      toast.success("Design added");
+      void load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  async function toggle(d: CampaignDesign) {
+    await fetch("/api/gold-rates/alerts/designs", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: d.id, active: !d.active }),
+    });
+    void load();
+  }
+
+  async function remove(d: CampaignDesign) {
+    await fetch(`/api/gold-rates/alerts/designs?id=${encodeURIComponent(d.id)}`, { method: "DELETE" });
+    void load();
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-foreground">
+          <ImagePlus className="size-4 text-primary" />
+          New designs in the daily rates
+        </CardTitle>
+        <CardDescription className="text-muted-foreground">
+          With an image-header alert template, each day&apos;s message shows one of these photos,
+          taking turns, least recently shown first. Add new arrivals here as they come in.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {canEditSettings && (
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              placeholder="Name, e.g. Temple necklace (optional)"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/jpeg,image/png"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void onFile(f);
+              }}
+            />
+            <Button onClick={() => fileRef.current?.click()} disabled={busy}>
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
+              Add photo
+            </Button>
+          </div>
+        )}
+        {!designs ? (
+          <Loader2 className="size-4 animate-spin text-primary" />
+        ) : designs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No designs yet.</p>
+        ) : (
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {designs.map((d) => (
+              <li key={d.id} className="overflow-hidden rounded-lg border border-border">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={d.image_url}
+                  alt={d.title ?? "Design"}
+                  className={`aspect-square w-full object-cover ${d.active ? "" : "opacity-40"}`}
+                />
+                <div className="space-y-1 p-2 text-xs">
+                  <p className="truncate font-medium text-foreground">{d.title || "Untitled"}</p>
+                  <p className="text-muted-foreground">
+                    {d.last_shown_on ? `Shown ${d.times_shown}×, last ${d.last_shown_on}` : "Not shown yet"}
+                  </p>
+                  {canEditSettings && (
+                    <div className="flex items-center justify-between pt-1">
+                      <label className="flex items-center gap-1.5 text-muted-foreground">
+                        <Switch checked={d.active} onCheckedChange={() => void toggle(d)} />
+                        {d.active ? "In rotation" : "Paused"}
+                      </label>
+                      <Button variant="ghost" size="icon" onClick={() => void remove(d)} aria-label="Delete design">
+                        <Trash2 className="size-4" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const RATE_LINK_TEXT = "Hi, please send today's gold rate";
+
+/**
+ * A wa.me link for posters, Instagram and Google Business: the message
+ * it pre-fills is answered by the bot with today's rates and an alert offer.
+ */
+function ShareRatesLinkCard() {
+  const [number, setNumber] = useState("");
+  const digits = number.replace(/\D/g, "");
+  const link = digits.length >= 10
+    ? `https://wa.me/${digits.length === 10 ? `91${digits}` : digits}?text=${encodeURIComponent(RATE_LINK_TEXT)}`
+    : "";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-foreground">
+          <Megaphone className="size-4 text-primary" />
+          Share the &quot;get today&apos;s rate&quot; link
+        </CardTitle>
+        <CardDescription className="text-muted-foreground">
+          Put this link on Instagram, Google Business, receipts, or a QR code at the counter.
+          Customers who tap it get today&apos;s rates on WhatsApp straight away, plus an offer of
+          daily alerts.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="grid gap-2 sm:max-w-sm">
+          <Label className="text-muted-foreground">Shop&apos;s WhatsApp number</Label>
+          <Input placeholder="e.g. 98XXXXXXXX" value={number} onChange={(e) => setNumber(e.target.value)} />
+        </div>
+        {link && (
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-lg border border-border bg-muted px-2.5 py-2 text-xs">
+              {link}
+            </code>
+            <Button
+              variant="outline"
+              onClick={() => {
+                void navigator.clipboard.writeText(link).then(() => toast.success("Link copied"));
+              }}
+            >
+              <Copy className="size-4" /> Copy
+            </Button>
+          </div>
         )}
       </CardContent>
     </Card>

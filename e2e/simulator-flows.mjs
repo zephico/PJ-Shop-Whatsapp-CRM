@@ -1,7 +1,7 @@
 import { chromium } from 'playwright'
 import { SHOTS, SIM, APP, testPhone, prepareGoldAlerts } from './paths.mjs'
 const alertsDue = prepareGoldAlerts()
-const EN_PHONE = testPhone('9811'), HI_PHONE = testPhone('9812')
+const EN_PHONE = testPhone('9811'), HI_PHONE = testPhone('9812'), ASK_PHONE = testPhone('9813'), ASK_HI_PHONE = testPhone('9814')
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
 const errors = []
@@ -72,6 +72,20 @@ await shot('hindi-consent')
 await page.click('[data-say="बंद करो"]')
 check('"बंद करो" opts out, reply in Hindi', await waitBot(/unsubscribe/i, 'Hindi STOP reply'))
 await shot('hindi-stop')
+
+console.log(`\nTyped rate questions (${ASK_PHONE}, ${ASK_HI_PHONE})`)
+await page.fill('#phone', ASK_PHONE); await page.fill('#name', 'Rate Asker'); await page.dispatchEvent('#phone', 'change')
+await page.waitForTimeout(500)
+await type('aaj ka gold rate?')
+check('new customer types "aaj ka gold rate?" → today\'s rates, no menu first', await waitBot(/22K Gold: ₹/, 'rates'))
+check('…followed by the alert offer', await waitBot(/rate updates on WhatsApp/i, 'alert offer'))
+await shot('typed-rate-question')
+await page.fill('#phone', ASK_HI_PHONE); await page.fill('#name', 'Rate Asker Hindi'); await page.dispatchEvent('#phone', 'change')
+await page.waitForTimeout(500)
+await type('सोने का भाव')
+check('Hindi "सोने का भाव" → rates in Hindi', await waitBot(/आज के rates/, 'hindi rates'))
+await type('I want a ring made')
+check('a normal enquiry still gets the language picker, not rates', await waitBot(/preferred language/i, 'language picker'))
 
 console.log('\nCRM inbox (signed in as owner)')
 const crm = await browser.newPage({ viewport: { width: 1400, height: 900 } })

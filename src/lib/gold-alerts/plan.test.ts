@@ -4,6 +4,10 @@ import {
   countTemplateVariables,
   normalizePurity,
   SUGGESTED_GOLD_ALERT_TEMPLATE,
+  catalogButtonParams,
+  isRateQuestion,
+  languageFromScript,
+  pickDesignForDay,
   isBigMove,
   istParts,
   selectDueSubscriptions,
@@ -139,5 +143,68 @@ describe('full board layout (doc #08)', () => {
     expect(SUGGESTED_GOLD_ALERT_TEMPLATE.body).toContain('18K Gold: {{4}}/g')
     expect(SUGGESTED_GOLD_ALERT_TEMPLATE.body).toContain('Silver 925: {{9}}/g')
     expect(SUGGESTED_GOLD_ALERT_TEMPLATE.body).toContain('Rates exclude making charges and GST.')
+  })
+})
+
+describe('daily campaign helpers', () => {
+  const d = (id: string, last: string | null, created: string, active = true) => ({
+    id, image_url: `https://cdn/${id}.jpg`, title: null, active, last_shown_on: last, created_at: created,
+  })
+
+  it('pickDesignForDay keeps today\'s design, else least recently shown', () => {
+    expect(pickDesignForDay([d('a', '2026-12-13', '1'), d('b', '2026-12-14', '2')], '2026-12-14')!.id).toBe('b')
+    expect(pickDesignForDay([d('a', '2026-12-13', '1'), d('b', null, '2')], '2026-12-14')!.id).toBe('b')
+    expect(pickDesignForDay([d('a', '2026-12-12', '1'), d('b', '2026-12-13', '0')], '2026-12-14')!.id).toBe('a')
+    expect(pickDesignForDay([d('a', null, '2'), d('b', null, '1')], '2026-12-14')!.id).toBe('b')
+    expect(pickDesignForDay([d('a', null, '1', false)], '2026-12-14')).toBeNull()
+  })
+
+  it('catalogButtonParams fills {{1}} URL buttons from the catalog link', () => {
+    const buttons = [
+      { type: 'QUICK_REPLY' },
+      { type: 'URL', url: 'https://shop.in/{{1}}' },
+      { type: 'URL', url: 'https://shop.in/static' },
+    ]
+    expect(catalogButtonParams(buttons, 'https://shop.in/catalog/diwali')).toEqual({ 1: 'catalog/diwali' })
+    expect(() => catalogButtonParams(buttons, 'https://other.in/x')).toThrow(/must start with https:\/\/shop.in\//)
+    expect(() => catalogButtonParams(buttons, null)).toThrow(/set the catalog link/)
+    expect(catalogButtonParams([{ type: 'URL', url: 'https://shop.in/{{1}}', example: 'https://shop.in/jewellery' }], null)).toEqual({ 0: 'jewellery' })
+    expect(catalogButtonParams([{ type: 'QUICK_REPLY' }], null)).toEqual({})
+  })
+
+  it.each([
+    'gold rate',
+    'Gold rate?',
+    "today's rate",
+    'Rate',
+    'aaj ka bhav',
+    'sone ka bhav kya hai',
+    'silver rate today',
+    'gold price today',
+    'gold price',
+    '22k rate',
+    'Hi, please send today\'s gold rate',
+    'आज का भाव',
+    'सोने का रेट',
+    'चांदी का भाव',
+    'આજનો ભાવ',
+    'સોનાનો ભાવ',
+  ])('isRateQuestion(%s) is true', (text) => {
+    expect(isRateQuestion(text)).toBe(true)
+  })
+
+  it.each([
+    'hello',
+    'what is the price of this gold necklace',
+    'I want to make a ring',
+    'what is the making charge on the bangle you showed me yesterday, and can I get a discount for 2 pieces',
+  ])('isRateQuestion(%s) is false', (text) => {
+    expect(isRateQuestion(text)).toBe(false)
+  })
+
+  it('languageFromScript', () => {
+    expect(languageFromScript('आज का भाव')).toBe('hi')
+    expect(languageFromScript('આજનો ભાવ')).toBe('gu')
+    expect(languageFromScript('gold rate')).toBe('en')
   })
 })

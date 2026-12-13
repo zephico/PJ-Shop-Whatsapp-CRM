@@ -27,7 +27,7 @@ const prof = must(await admin.from('profiles').select('user_id, account_id').in(
 const acc = Object.fromEntries(prof.map((p) => [p.user_id, p.account_id]))
 const A = acc[users.owner]
 must(await admin.from('profiles').update({ account_id: A, account_role: 'agent' }).eq('user_id', users.agent), 'agent')
-for (const t of ['broadcast_recipients', 'marketing_message_log', 'gold_rate_subscriptions', 'gold_rate_alert_runs', 'gold_rate_alert_settings', 'purchase_summary', 'purchases', 'contact_consent_events', 'whatsapp_config']) {
+for (const t of ['broadcast_recipients', 'marketing_message_log', 'gold_rate_subscriptions', 'gold_rate_alert_runs', 'gold_rate_alert_settings', 'gold_rate_campaign_designs', 'purchase_summary', 'purchases', 'contact_consent_events', 'whatsapp_config']) {
   if (t === 'broadcast_recipients') { const ids = (await admin.from('broadcasts').select('id').in('account_id', Object.values(acc))).data?.map((b) => b.id) ?? []; if (ids.length) await admin.from(t).delete().in('broadcast_id', ids); await admin.from('broadcasts').delete().in('account_id', Object.values(acc)); continue }
   const { error } = await admin.from(t).delete().in('account_id', Object.values(acc))
   if (error) console.log('clear', t, error.message)
