@@ -1,0 +1,38 @@
+name: Migrate prod database
+
+# Applies new files in supabase/migrations/ to the prod Supabase project
+# whenever they land on the `prod` branch. Only unapplied migrations run
+# (tracked in supabase_migrations.schema_migrations on the target DB).
+on:
+  push:
+    branches: [prod]
+    paths:
+      - 'supabase/migrations/**'
+  workflow_dispatch:
+
+# Never run two migrations against prod at once.
+concurrency:
+  group: migrate-prod
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: supabase db push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Show pending migrations (dry run)
+        run: supabase db push --db-url "$PROD_DB_URL" --dry-run
+        env:
+          PROD_DB_URL: ${{ secrets.PROD_SUPABASE_DB_URL }}
+
+      - name: Apply migrations
+        run: supabase db push --db-url "$PROD_DB_URL"
+        env:
+          PROD_DB_URL: ${{ secrets.PROD_SUPABASE_DB_URL }}
