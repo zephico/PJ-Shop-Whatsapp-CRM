@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-disable @typescript-eslint/no-require-imports -- plain Node CommonJS script run by Amplify */
 /**
  * Amplify SSR often does not pass env vars to the Next.js runtime.
  * Next.js only inlines `process.env.VAR` when accessed statically

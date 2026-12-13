@@ -25,7 +25,7 @@ import type { TemplateSampleValues } from '@/types'
 const META_API_VERSION = 'v21.0'
 const META_API_BASE = `https://graph.facebook.com/${META_API_VERSION}`
 
-interface MetaTemplateComponent extends MetaSyncComponent {}
+type MetaTemplateComponent = MetaSyncComponent
 
 interface MetaTemplate {
   id: string
