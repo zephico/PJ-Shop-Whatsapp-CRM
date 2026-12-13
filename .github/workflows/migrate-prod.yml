@@ -33,6 +33,6 @@ jobs:
           PROD_DB_URL: ${{ secrets.PROD_SUPABASE_DB_URL }}
 
       - name: Apply migrations
-        run: supabase db push --db-url "$PROD_DB_URL"
+        run: supabase db push --db-url "$PROD_DB_URL" --yes
         env:
           PROD_DB_URL: ${{ secrets.PROD_SUPABASE_DB_URL }}
