@@ -24,7 +24,7 @@ npm ci
 npm run local:db       # start Supabase in Docker (first run downloads images)
 npm run local:seed     # test shop: owner@pj.local / agent@pj.local, password Test@12345
 npm run local:dev      # CRM on http://localhost:3000, WhatsApp and rates mocked
-npm run local:sim      # in a second terminal: WhatsApp simulator on http://localhost:3200
+node tools/local/run.mjs sim   # second terminal, only if you have the local-only simulator
 ```
 
 - Chat as a customer in the simulator; its messages reach the CRM's real webhook, signed like Meta's. Use a new phone number for each fresh test.

@@ -7,6 +7,7 @@ const DEFAULTS = {
   template_language: 'en',
   big_move_threshold: 100,
   send_hour_ist: 10,
+  send_minute_ist: 0,
   weekly_day: 1,
   audience: 'subscribers' as 'subscribers' | 'all_opted_in',
   catalog_url: null as string | null,
@@ -67,6 +68,7 @@ export async function PUT(request: Request) {
 
     const threshold = Number(body.big_move_threshold)
     const sendHour = intInRange(body.send_hour_ist, 6, 21)
+    const sendMinute = intInRange(body.send_minute_ist ?? 0, 0, 59)
     const weeklyDay = intInRange(body.weekly_day, 0, 6)
     const templateName =
       typeof body.template_name === 'string' && body.template_name.trim()
@@ -82,6 +84,9 @@ export async function PUT(request: Request) {
     }
     if (sendHour == null) {
       return NextResponse.json({ error: 'Send hour must be between 6 and 21' }, { status: 400 })
+    }
+    if (sendMinute == null) {
+      return NextResponse.json({ error: 'Send minute must be between 0 and 59' }, { status: 400 })
     }
     if (weeklyDay == null) {
       return NextResponse.json({ error: 'Weekly day must be 0 (Sun) to 6 (Sat)' }, { status: 400 })
@@ -114,6 +119,7 @@ export async function PUT(request: Request) {
           template_language: templateLanguage,
           big_move_threshold: threshold,
           send_hour_ist: sendHour,
+          send_minute_ist: sendMinute,
           weekly_day: weeklyDay,
           audience,
           catalog_url: catalogUrl,

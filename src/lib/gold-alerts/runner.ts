@@ -16,6 +16,7 @@ import {
   buildAlertTemplateParams,
   catalogButtonParams,
   countTemplateVariables,
+  isSendTimeReached,
   istParts,
   pickDesignForDay,
   rateKey,
@@ -300,7 +301,7 @@ async function runForAccount(
   deadline: number,
 ): Promise<AccountRunResult> {
   const accountId = settings.account_id
-  if (settings.audience === 'all_opted_in' && istParts().hour >= settings.send_hour_ist) {
+  if (settings.audience === 'all_opted_in' && isSendTimeReached(settings, istParts())) {
     try {
       await enrolOptedInContacts(db, accountId, rates.rate22k)
     } catch (err) {

@@ -80,20 +80,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Install Chromium for Playwright
-        run: npx playwright install --with-deps chromium
       - name: Start local Supabase (database, auth, REST, realtime, storage)
         run: npx supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor,postgres-meta,mailpit
       - name: Build the app against local Supabase
         run: node tools/local/run.mjs -- npx next build
-      - name: Start the app (mocked WhatsApp and rates) and the simulator
+      - name: Start the app (mocked WhatsApp and rates)
         run: |
           nohup node tools/local/run.mjs start > .local-app.log 2>&1 &
-          nohup node tools/local/run.mjs sim > .local-sim.log 2>&1 &
-          for i in $(seq 1 60); do curl -sf http://localhost:3000/login > /dev/null && curl -sf http://localhost:3200/ > /dev/null && exit 0; sleep 2; done
-          cat .local-app.log .local-sim.log; exit 1
-      - name: Seed, API suite, browser suites
-        run: npm run test:e2e
+          for i in $(seq 1 60); do curl -sf http://localhost:3000/login > /dev/null && exit 0; sleep 2; done
+          cat .local-app.log; exit 1
+      # The browser suites need the WhatsApp simulator, which is kept on
+      # developers' machines and is not in the repository.
+      - name: Seed and API suite
+        run: npm run local:seed && npm run test:e2e:api
       - name: Upload screenshots and logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -102,4 +101,3 @@ jobs:
           path: |
             .local/
             .local-app.log
-            .local-sim.log

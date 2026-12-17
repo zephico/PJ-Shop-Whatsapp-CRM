@@ -18,6 +18,8 @@ export interface GoldAlertSettings {
   template_language: string
   big_move_threshold: number
   send_hour_ist: number
+  /** Minutes past send_hour_ist, e.g. 30 for 10:30. */
+  send_minute_ist?: number
   weekly_day: number
   audience?: GoldAlertAudience
   /** "Latest catalog" link for the template's URL button. */
@@ -35,6 +37,7 @@ export interface IstParts {
   /** yyyy-mm-dd in Asia/Kolkata. */
   date: string
   hour: number
+  minute: number
   /** 0 = Sunday. */
   weekday: number
   /** UTC instant of 00:00 IST today, ISO string. */
@@ -52,9 +55,23 @@ export function istParts(now: number = Date.now()): IstParts {
   return {
     date: `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
     hour: ist.getUTCHours(),
+    minute: ist.getUTCMinutes(),
     weekday: ist.getUTCDay(),
     dayStartUtc,
   }
+}
+
+/** True once today's daily / weekly send time (IST) has arrived. */
+export function isSendTimeReached(
+  settings: Pick<GoldAlertSettings, 'send_hour_ist' | 'send_minute_ist'>,
+  now: IstParts,
+): boolean {
+  return now.hour * 60 + now.minute >= settings.send_hour_ist * 60 + (settings.send_minute_ist ?? 0)
+}
+
+/** 10, 30 → "10:30 AM". */
+export function formatSendTime(hour: number, minute = 0): string {
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`
 }
 
 export function isBigMove(
@@ -86,7 +103,7 @@ export function selectDueSubscriptions<T extends SubscriptionForPlan>(args: {
   if (!settings.enabled || !settings.template_name) return []
 
   const today = istParts(args.now)
-  const scheduledWindowOpen = today.hour >= settings.send_hour_ist
+  const scheduledWindowOpen = isSendTimeReached(settings, today)
   const due: Array<{ subscription: T; kind: GoldAlertFrequency }> = []
 
   for (const sub of subscriptions) {

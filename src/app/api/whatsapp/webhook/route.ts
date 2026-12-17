@@ -840,6 +840,7 @@ async function processMessage(
       contactId: contactRecord.id,
       text: contentText ?? message.text?.body ?? null,
       interactiveReplyId,
+      templateButtonText: message.type === 'button' ? (message.button?.text ?? null) : null,
     })
   } catch (error) {
     console.error('[consent] inbound handling failed:', {

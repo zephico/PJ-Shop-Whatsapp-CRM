@@ -42,9 +42,9 @@
     "local:db": "supabase start",
     "local:db:stop": "supabase stop",
     "local:db:reset": "supabase db reset && node tools/local/run.mjs seed",
+    "local:cron": "docker exec -i $(docker ps -qf name=supabase_db_pj-shop-whatsapp-crm) psql -U postgres -d postgres -v ON_ERROR_STOP=1 < tools/local/cron.sql",
     "local:seed": "node tools/local/run.mjs seed",
     "local:dev": "node tools/local/run.mjs dev",
-    "local:sim": "node tools/local/run.mjs sim",
     "test:e2e:api": "node tools/local/run.mjs -- node e2e/api.mjs",
     "test:e2e:browser": "node tools/local/run.mjs -- node e2e/simulator-flows.mjs && node tools/local/run.mjs -- node e2e/regression.mjs && node tools/local/run.mjs -- node e2e/requirements.mjs",
     "test:e2e": "npm run local:seed && npm run test:e2e:api && npm run test:e2e:browser"

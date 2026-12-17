@@ -38,9 +38,10 @@ const tpl = (name, category, body) => ({ user_id: users.owner, account_id: A, na
 await admin.from('message_templates').delete().eq('account_id', A)
 must(await admin.from('message_templates').insert([
   tpl('gold_rate_alert', 'Marketing', "Today's rates at Pradeep Jewellers ({{1}})\n\n24K Gold: {{2}}/g\n22K Gold: {{3}}/g\n18K Gold: {{4}}/g\n14K Gold: {{5}}/g\n10K Gold: {{6}}/g\n9K Gold: {{7}}/g\nSilver 999: {{8}}/g\nSilver 925: {{9}}/g\n\nRates exclude making charges and GST."),
+  { ...tpl('daily_rate_invite', 'Marketing', "Would you like today's gold and silver rates from Pradeep Jewellers every day at 10:30 AM on WhatsApp?"), buttons: [{ type: 'QUICK_REPLY', text: 'Yes, subscribe' }, { type: 'QUICK_REPLY', text: 'No thanks' }] },
   tpl('diwali_offer', 'Marketing', 'Diwali offer: 20% off making charges!'),
   tpl('order_ready', 'Utility', 'Your order is ready for pickup.'),
-]), 'templates')
+], { defaultToNull: false }), 'templates')
 const mm = String(new Date().getMonth() + 1).padStart(2, '0')
 const people = [
   ['Asha (opted in, big spender, birthday)', '919900000001', { marketing_opt_in: true, marketing_opt_in_source: 'staff', birth_date: `1988-${mm}-12`, city: 'Surat' }],

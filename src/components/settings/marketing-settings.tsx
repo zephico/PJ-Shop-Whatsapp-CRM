@@ -147,6 +147,7 @@ interface GoldSettings {
   template_language: string;
   big_move_threshold: number;
   send_hour_ist: number;
+  send_minute_ist: number;
   weekly_day: number;
   audience: "subscribers" | "all_opted_in";
   catalog_url: string | null;
@@ -183,6 +184,7 @@ function GoldAlertsCard() {
     const data = await res.json();
     setSettings({
       ...data.settings,
+      send_minute_ist: data.settings.send_minute_ist ?? 0,
       audience: data.settings.audience ?? "subscribers",
       catalog_url: data.settings.catalog_url ?? null,
       big_move_threshold: Number(data.settings.big_move_threshold),
@@ -363,18 +365,19 @@ function GoldAlertsCard() {
               </div>
               <div className="grid gap-2">
                 <Label className="text-muted-foreground">Daily / weekly send time (IST)</Label>
-                <select
-                  className={selectClass}
+                <Input
+                  type="time"
+                  min="06:00"
+                  max="21:59"
                   disabled={disabled}
-                  value={settings.send_hour_ist}
-                  onChange={(e) => patch({ send_hour_ist: Number(e.target.value) })}
-                >
-                  {Array.from({ length: 16 }, (_, i) => i + 6).map((h) => (
-                    <option key={h} value={h}>
-                      {String(h).padStart(2, "0")}:00
-                    </option>
-                  ))}
-                </select>
+                  value={`${String(settings.send_hour_ist).padStart(2, "0")}:${String(settings.send_minute_ist).padStart(2, "0")}`}
+                  onChange={(e) => {
+                    const [hour, minute] = e.target.value.split(":").map(Number);
+                    if (Number.isInteger(hour) && Number.isInteger(minute)) {
+                      patch({ send_hour_ist: hour, send_minute_ist: minute });
+                    }
+                  }}
+                />
               </div>
               <div className="grid gap-2">
                 <Label className="text-muted-foreground">Weekly alert day</Label>

@@ -9,6 +9,8 @@ import {
   languageFromScript,
   pickDesignForDay,
   isBigMove,
+  formatSendTime,
+  isSendTimeReached,
   istParts,
   selectDueSubscriptions,
   type GoldAlertSettings,
@@ -206,5 +208,20 @@ describe('daily campaign helpers', () => {
     expect(languageFromScript('आज का भाव')).toBe('hi')
     expect(languageFromScript('આજનો ભાવ')).toBe('gu')
     expect(languageFromScript('gold rate')).toBe('en')
+  })
+})
+
+describe('10:30 send time', () => {
+  const at1030 = { send_hour_ist: 10, send_minute_ist: 30 }
+
+  it('opens at 10:30 IST, not 10:00', () => {
+    expect(isSendTimeReached(at1030, istParts(Date.parse('2026-12-17T10:29:00+05:30')))).toBe(false)
+    expect(isSendTimeReached(at1030, istParts(Date.parse('2026-12-17T10:30:00+05:30')))).toBe(true)
+    expect(isSendTimeReached(at1030, istParts(Date.parse('2026-12-17T11:00:00+05:30')))).toBe(true)
+  })
+
+  it('formats the time for the confirmation message', () => {
+    expect(formatSendTime(10, 30)).toBe('10:30 AM')
+    expect(formatSendTime(18, 5)).toBe('6:05 PM')
   })
 })

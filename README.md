@@ -132,7 +132,6 @@ Local stack with a WhatsApp simulator, tests, branches and releases: see [docs/s
 ```bash
 npm ci && npm run local:db && npm run local:seed
 npm run local:dev    # http://localhost:3000
-npm run local:sim    # http://localhost:3200
 npm test && npm run test:db && npm run test:e2e
 ```
 
