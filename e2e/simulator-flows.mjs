@@ -40,7 +40,7 @@ await tap("Today's Rate")
 check("Today's Rate → rates + alert offer", await waitBot(/rate updates on WhatsApp/i, 'alert offer'))
 await shot('gold-offer')
 await tap('Daily')
-check('Daily → subscribed', await waitBot(/daily gold/i, 'daily confirmation'))
+check('Daily → subscribed', await waitBot(/rates daily at/i, 'daily confirmation'))
 if (alertsDue) {
   await page.click('#gold')
   check('"Run gold alert job now" delivers the alert template', await waitBot(/gold_rate_alert/, 'alert template'))
