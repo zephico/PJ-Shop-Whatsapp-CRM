@@ -10,15 +10,20 @@
 //   node tools/local/run.mjs seed    reset the local test accounts and data
 //   node tools/local/run.mjs -- <cmd ...>   any command with the local env
 import { execFileSync, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const MOCK = path.join(ROOT, 'tools/local/mock-fetch.mjs')
 
+// Prefer the CLI installed by `npm ci`: CI has no global `supabase` command.
+const PROJECT_CLI = path.join(ROOT, 'node_modules/.bin/supabase')
+const SUPABASE = process.env.SUPABASE_BIN || (existsSync(PROJECT_CLI) ? PROJECT_CLI : 'supabase')
+
 function supabaseStatus() {
   try {
-    const out = execFileSync(process.env.SUPABASE_BIN || 'supabase', ['status', '-o', 'json'], {
+    const out = execFileSync(SUPABASE, ['status', '-o', 'json'], {
       cwd: ROOT,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
