@@ -188,3 +188,33 @@ describe('maybeOfferGoldAlerts', () => {
     }
   })
 })
+
+describe('daily rate invite buttons', () => {
+  const tap = (label: string) =>
+    handleConsentInbound({ ...target, text: label, interactiveReplyId: null, templateButtonText: label })
+
+  it('"Yes, subscribe" creates a daily subscription and confirms the time', async () => {
+    seed({}, { gold_rate_alert_settings: [{ account_id: ACC, send_hour_ist: 10, send_minute_ist: 30 }] })
+    expect(await tap('Yes, subscribe')).toBe(true)
+    expect(subs()[0]).toMatchObject({ frequency: 'daily', active: true, source: 'daily_rate_invite' })
+    expect(contact().marketing_opt_in).toBe(true)
+    expect(h.sentText[0]).toContain('daily at 10:30 AM')
+  })
+
+  it('"No thanks" records an inactive row', async () => {
+    seed()
+    expect(await tap('No thanks')).toBe(true)
+    expect(subs()[0].active).toBe(false)
+  })
+
+  it('"No thanks" leaves an existing subscriber alone', async () => {
+    seed({}, { gold_rate_subscriptions: [{ id: 's-1', account_id: ACC, contact_id: 'c-1', frequency: 'daily', active: true }] })
+    expect(await tap('No thanks')).toBe(false)
+    expect(subs()[0].active).toBe(true)
+  })
+
+  it('ignores the same words when typed', async () => {
+    seed()
+    expect(await handleConsentInbound({ ...target, text: 'No thanks', interactiveReplyId: null })).toBe(false)
+  })
+})

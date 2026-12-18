@@ -1,10 +1,13 @@
 name: CI
 
+# Runs on every pull request into dev or prod and on pushes to them.
+# Make the "check", "db" and "e2e" jobs required in branch protection.
 on:
   pull_request:
-    branches: [main]
+    branches: [dev, prod]
   push:
-    branches: [main]
+    branches: [dev, prod]
+  workflow_dispatch:
 
 # Cancel older CI runs for the same branch when a new commit arrives —
 # saves minutes when someone pushes a stack of fixes to one PR.
@@ -34,7 +37,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -51,3 +54,52 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  db:
+    name: Migrations and database rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Applies every migration to an in-memory Postgres, checks the newest
+      # can run twice, then checks row-level security and segments.
+      - run: npm run test:db
+
+  e2e:
+    name: End-to-end (local Supabase, mocked WhatsApp)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Start local Supabase (database, auth, REST, realtime, storage)
+        run: npx supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor,postgres-meta,mailpit
+      - name: Build the app against local Supabase
+        run: node tools/local/run.mjs -- npx next build
+      - name: Start the app (mocked WhatsApp and rates) and the simulator
+        run: |
+          nohup node tools/local/run.mjs start > .local-app.log 2>&1 &
+          nohup node tools/local/run.mjs sim > .local-sim.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:3000/login > /dev/null && curl -sf http://localhost:3200/ > /dev/null && exit 0; sleep 2; done
+          cat .local-app.log .local-sim.log; exit 1
+      - name: Seed, API suite, browser suites
+        run: npm run test:e2e
+      - name: Upload screenshots and logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-output
+          path: |
+            .local/
+            .local-app.log
+            .local-sim.log

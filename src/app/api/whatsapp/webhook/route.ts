@@ -12,7 +12,10 @@ import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { isHumanModeActive } from '@/lib/human-mode'
-import { notifyTelegramIncomingMessage } from '@/lib/telegram/notifier'
+// Telegram incoming-message notifications are switched off (web push replaces
+// them). Re-enable the import and the call further down to use them again.
+// import { notifyTelegramIncomingMessage } from '@/lib/telegram/notifier'
+import { notifyPushIncomingMessage } from '@/lib/push/notify'
 import { handlePhase1AutoReply } from '@/lib/whatsapp/phase1-auto-reply'
 import { captureContactPreferencesFromInbound } from '@/lib/whatsapp/contact-preferences'
 import {
@@ -20,6 +23,7 @@ import {
   type WhatsAppMessageReferral,
 } from '@/lib/whatsapp/customer-acquisition'
 import { handleConsentInbound } from '@/lib/marketing/whatsapp-consent'
+import { isRepeatOfPrevious } from '@/lib/whatsapp/repeat-message'
 import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
@@ -696,6 +700,17 @@ async function processMessage(
     .eq('sender_type', 'customer')
   const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0
 
+  // The customer's previous message, read BEFORE this one is stored, so
+  // a repeat can be spotted below and left unanswered by the bot.
+  const { data: previousInbound } = await supabaseAdmin()
+    .from('messages')
+    .select('content_type, content_text, interactive_reply_id, created_at')
+    .eq('conversation_id', conversation.id)
+    .eq('sender_type', 'customer')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
   const { data: insertedMessage, error: msgError } = await supabaseAdmin()
     .from('messages')
     .insert({
@@ -781,21 +796,35 @@ async function processMessage(
     console.error('Error updating conversation:', convError)
   }
 
-  void notifyTelegramIncomingMessage({
+  // Telegram notification disabled: web push is used instead. Uncomment to
+  // bring it back (also restore the import at the top of this file).
+  // void notifyTelegramIncomingMessage({
+  //   accountId,
+  //   conversationId: conversation.id,
+  //   contactId: contactRecord.id,
+  //   contactName: contactRecord.name ?? contactName,
+  //   contactPhone: contactRecord.phone,
+  //   contentType,
+  //   contentText,
+  //   whatsappMessageId: message.id,
+  // }).catch((error) => {
+  //   console.error('[telegram] inbound notification failed:', {
+  //     conversationId: conversation.id,
+  //     whatsappMessageId: message.id,
+  //     error: error instanceof Error ? error.message : error,
+  //   })
+  // })
+
+  // Mobile push notification. Awaited (it never throws and is capped at
+  // a few seconds) because serverless may freeze the function once the
+  // response is sent.
+  await notifyPushIncomingMessage({
     accountId,
     conversationId: conversation.id,
-    contactId: contactRecord.id,
     contactName: contactRecord.name ?? contactName,
     contactPhone: contactRecord.phone,
     contentType,
     contentText,
-    whatsappMessageId: message.id,
-  }).catch((error) => {
-    console.error('[telegram] inbound notification failed:', {
-      conversationId: conversation.id,
-      whatsappMessageId: message.id,
-      error: error instanceof Error ? error.message : error,
-    })
   })
 
   // If this contact was a recent broadcast recipient, flag the reply
@@ -840,6 +869,7 @@ async function processMessage(
       contactId: contactRecord.id,
       text: contentText ?? message.text?.body ?? null,
       interactiveReplyId,
+      templateButtonText: message.type === 'button' ? (message.button?.text ?? null) : null,
     })
   } catch (error) {
     console.error('[consent] inbound handling failed:', {
@@ -848,9 +878,36 @@ async function processMessage(
       error: error instanceof Error ? error.message : error,
     })
   }
+  // Same message as the customer's previous one, within 10 minutes: the
+  // bot ignores it. The message is already stored and visible in the inbox.
+  // STOP / START were handled above and are never treated as repeats.
+  const isRepeat =
+    !consentHandled &&
+    isRepeatOfPrevious(
+      {
+        contentType,
+        text: contentText ?? message.text?.body ?? null,
+        replyId: interactiveReplyId,
+        at: parseInt(message.timestamp) * 1000,
+      },
+      previousInbound
+        ? {
+            contentType: previousInbound.content_type,
+            text: previousInbound.content_text,
+            replyId: previousInbound.interactive_reply_id,
+            at: Date.parse(previousInbound.created_at),
+          }
+        : null,
+    )
+  if (isRepeat) {
+    console.info('[webhook] repeated message ignored by the bot', {
+      conversationId: conversation.id,
+      contactId: contactRecord.id,
+    })
+  }
   let phase1Handled = consentHandled
   try {
-    if (!humanMode && !consentHandled) phase1Handled = await handlePhase1AutoReply({
+    if (!humanMode && !consentHandled && !isRepeat) phase1Handled = await handlePhase1AutoReply({
       accountId,
       userId: configOwnerUserId,
       conversationId: conversation.id,
@@ -874,7 +931,7 @@ async function processMessage(
     })
   }
 
-  const flowResult = phase1Handled || humanMode || consentHandled
+  const flowResult = phase1Handled || humanMode || consentHandled || isRepeat
     ? { consumed: true }
     : await dispatchInboundToFlows({
         accountId,

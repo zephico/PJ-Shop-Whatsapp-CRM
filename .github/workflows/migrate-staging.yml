@@ -1,0 +1,43 @@
+name: Migrate staging database
+
+# Same as migrate-prod.yml, for the staging Supabase project behind the
+# `dev` branch. Only unapplied migrations run (tracked in
+# supabase_migrations.schema_migrations on the target database). Does
+# nothing until the STAGING_SUPABASE_DB_URL secret exists.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'supabase/migrations/**'
+  workflow_dispatch:
+
+concurrency:
+  group: migrate-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: supabase db push
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      STAGING_DB_URL: ${{ secrets.STAGING_SUPABASE_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip when staging is not set up yet
+        if: env.STAGING_DB_URL == ''
+        run: echo "::notice::STAGING_SUPABASE_DB_URL is not set; staging migrations skipped."
+
+      - uses: supabase/setup-cli@v1
+        if: env.STAGING_DB_URL != ''
+        with:
+          version: latest
+
+      - name: Show pending migrations (dry run)
+        if: env.STAGING_DB_URL != ''
+        run: supabase db push --db-url "$STAGING_DB_URL" --dry-run
+
+      - name: Apply migrations
+        if: env.STAGING_DB_URL != ''
+        run: supabase db push --db-url "$STAGING_DB_URL" --yes

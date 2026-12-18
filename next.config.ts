@@ -105,7 +105,16 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "no-store" }],
       },
       {
-        source: "/:path((?!_next/static|_next/image|api).*)",
+        // The service worker must always be fetched fresh so updates
+        // reach phones, and may control the whole site.
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+      {
+        source: "/:path((?!_next/static|_next/image|api|sw\\.js).*)",
         headers: [
           {
             key: "Cache-Control",

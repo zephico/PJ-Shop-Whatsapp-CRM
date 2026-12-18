@@ -14,10 +14,15 @@ import { logMarketingSends } from '@/lib/marketing/consent'
 import type { MessageTemplate } from '@/types'
 import {
   buildAlertTemplateParams,
+  catalogButtonParams,
   countTemplateVariables,
+  isSendTimeReached,
+  istParts,
+  pickDesignForDay,
   rateKey,
   selectDueSubscriptions,
   type AlertRates,
+  type CampaignDesign,
   type GoldAlertFrequency,
   type GoldAlertSettings,
 } from './plan'
@@ -52,6 +57,9 @@ interface SendContext {
   accessToken: string
   template: MessageTemplate
   params: string[]
+  /** Today's design, when the template has an image header and designs exist. */
+  design: CampaignDesign | null
+  buttonParams: Record<number, string>
 }
 
 function renderBody(template: MessageTemplate, params: string[]): string {
@@ -89,6 +97,19 @@ async function loadSendContext(
     throw new Error(`Template "${row.name}" is ${row.status}, not Approved`)
   }
 
+  let design: CampaignDesign | null = null
+  if (row.header_type === 'image') {
+    const { data: designs } = await db
+      .from('gold_rate_campaign_designs')
+      .select('id, image_url, title, active, last_shown_on, created_at')
+      .eq('account_id', accountId)
+      .eq('active', true)
+    design = pickDesignForDay((designs ?? []) as CampaignDesign[], istParts().date)
+    if (!design && !row.header_media_url) {
+      throw new Error('The template has an image header — add a design in Settings › Marketing')
+    }
+  }
+
   return {
     db,
     accountId,
@@ -96,7 +117,85 @@ async function loadSendContext(
     accessToken: decrypt(config.access_token as string),
     template: row,
     params: buildAlertTemplateParams(rates, Date.now(), countTemplateVariables(row.body_text)),
+    design,
+    buttonParams: catalogButtonParams(row.buttons, settings.catalog_url),
   }
+}
+
+/** Mark today's design as shown, once per IST day. */
+async function markDesignShown(ctx: SendContext) {
+  const design = ctx.design
+  if (!design) return
+  const today = istParts().date
+  if (design.last_shown_on === today) return
+  const { data: current } = await ctx.db
+    .from('gold_rate_campaign_designs')
+    .select('times_shown')
+    .eq('id', design.id)
+    .maybeSingle()
+  await ctx.db
+    .from('gold_rate_campaign_designs')
+    .update({ last_shown_on: today, times_shown: Number(current?.times_shown ?? 0) + 1 })
+    .eq('id', design.id)
+  design.last_shown_on = today
+}
+
+/**
+ * Audience "all_opted_in": give every opted-in contact without a
+ * subscription row a daily one. Contacts who stopped alerts keep their
+ * inactive row, so they are never re-added.
+ */
+export async function enrolOptedInContacts(
+  db: SupabaseClient,
+  accountId: string,
+  baseline22k: number | null,
+): Promise<number> {
+  const PAGE = 1000
+  const optedIn: string[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await db
+      .from('contacts')
+      .select('id')
+      .eq('account_id', accountId)
+      .eq('marketing_opt_in', true)
+      .order('id')
+      .range(from, from + PAGE - 1)
+    if (error) throw new Error(`Failed to load opted-in contacts: ${error.message}`)
+    const ids = (data ?? []).map((r) => r.id as string)
+    optedIn.push(...ids)
+    if (ids.length < PAGE) break
+  }
+  if (optedIn.length === 0) return 0
+
+  const known = new Set<string>()
+  for (let i = 0; i < optedIn.length; i += PAGE) {
+    const { data } = await db
+      .from('gold_rate_subscriptions')
+      .select('contact_id')
+      .in('contact_id', optedIn.slice(i, i + PAGE))
+    for (const r of data ?? []) known.add(r.contact_id as string)
+  }
+  const missing = optedIn.filter((id) => !known.has(id))
+  if (missing.length === 0) return 0
+
+  const now = new Date().toISOString()
+  for (let i = 0; i < missing.length; i += PAGE) {
+    const { error } = await db.from('gold_rate_subscriptions').upsert(
+      missing.slice(i, i + PAGE).map((contactId) => ({
+        account_id: accountId,
+        contact_id: contactId,
+        frequency: 'daily',
+        active: true,
+        source: 'daily_campaign',
+        subscribed_at: now,
+        last_alert_rate_22k: baseline22k,
+        updated_at: now,
+      })),
+      { onConflict: 'contact_id', ignoreDuplicates: true },
+    )
+    if (error) throw new Error(`Failed to enrol opted-in contacts: ${error.message}`)
+  }
+  return missing.length
 }
 
 /** Send the alert template to one contact; records it in the inbox. */
@@ -118,10 +217,15 @@ async function sendAlert(
         templateName: ctx.template.name,
         language: ctx.template.language ?? 'en',
         template: ctx.template,
-        params: ctx.params,
+        messageParams: {
+          body: ctx.params,
+          headerMediaUrl: ctx.design?.image_url,
+          buttonParams: ctx.buttonParams,
+        },
       })
       messageId = r.messageId
       lastError = null
+      await markDesignShown(ctx)
       break
     } catch (err) {
       lastError = err
@@ -197,6 +301,13 @@ async function runForAccount(
   deadline: number,
 ): Promise<AccountRunResult> {
   const accountId = settings.account_id
+  if (settings.audience === 'all_opted_in' && isSendTimeReached(settings, istParts())) {
+    try {
+      await enrolOptedInContacts(db, accountId, rates.rate22k)
+    } catch (err) {
+      console.error('[gold-alerts] enrolment failed:', err instanceof Error ? err.message : err)
+    }
+  }
   const { data: subs, error } = await db
     .from('gold_rate_subscriptions')
     .select(
