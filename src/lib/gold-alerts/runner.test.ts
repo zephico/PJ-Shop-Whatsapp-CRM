@@ -3,7 +3,11 @@ import { FakeSupabase } from '@/test-utils/fake-supabase'
 
 const h = vi.hoisted(() => ({
   db: null as unknown as import('@/test-utils/fake-supabase').FakeSupabase,
-  sends: [] as { to: string; params?: string[] }[],
+  sends: [] as {
+    to: string
+    params?: string[]
+    messageParams?: { headerMediaUrl?: string; buttonParams?: Record<number, string> }
+  }[],
   failFor: new Set<string>(),
   rates: { r22: 7100 as number | null },
 }))
@@ -11,9 +15,14 @@ const h = vi.hoisted(() => ({
 vi.mock('@/lib/supabase/admin', () => ({ supabaseAdmin: () => h.db }))
 vi.mock('@/lib/whatsapp/encryption', () => ({ decrypt: () => 'token' }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
-  sendTemplateMessage: vi.fn(async (a: { to: string; params?: string[] }) => {
+  sendTemplateMessage: vi.fn(
+    async (a: {
+      to: string
+      params?: string[]
+      messageParams?: { body?: string[]; headerMediaUrl?: string; buttonParams?: Record<number, string> }
+    }) => {
     if (h.failFor.has(a.to)) throw new Error('(#131026) Message undeliverable')
-    h.sends.push(a)
+    h.sends.push({ ...a, params: a.messageParams?.body ?? a.params })
     return { messageId: `wamid.${a.to}` }
   }),
 }))
@@ -29,7 +38,7 @@ vi.mock('@/lib/whatsapp/external-gold-rates', () => ({
   })),
 }))
 
-import { runGoldRateAlerts, sendTestGoldAlert } from './runner'
+import { enrolOptedInContacts, runGoldRateAlerts, sendTestGoldAlert } from './runner'
 
 const ACC = 'acc-1'
 // Monday 2026-12-14, 11:00 IST.
@@ -171,5 +180,61 @@ describe('runGoldRateAlerts', () => {
     const r = await sendTestGoldAlert({ accountId: ACC, contactId: 'c-a' })
     expect(r.messageId).toBe('wamid.919800000001')
     expect(h.db.rows('gold_rate_alert_runs')[0]).toMatchObject({ kind: 'test', sent: 1 })
+  })
+
+  it('daily campaign: image header rotates designs and the catalog button gets its link', async () => {
+    seed([sub('a', '919800000001', 'daily'), sub('b', '919800000002', 'daily')], {
+      catalog_url: 'https://pradeepjewellers.in/collections/new-arrivals',
+    })
+    Object.assign(h.db.rows('message_templates')[0], {
+      header_type: 'image',
+      buttons: [
+        { type: 'URL', text: 'View catalog', url: 'https://pradeepjewellers.in/{{1}}' },
+        { type: 'QUICK_REPLY', text: 'Stop alerts' },
+      ],
+    })
+    h.db.tables.gold_rate_campaign_designs = [
+      { id: 'd-old', account_id: ACC, image_url: 'https://cdn/old.jpg', active: true, last_shown_on: '2026-12-13', times_shown: 3, created_at: '2026-12-01' },
+      { id: 'd-new', account_id: ACC, image_url: 'https://cdn/new.jpg', active: true, last_shown_on: null, times_shown: 0, created_at: '2026-12-10' },
+      { id: 'd-off', account_id: ACC, image_url: 'https://cdn/off.jpg', active: false, last_shown_on: null, times_shown: 0, created_at: '2026-11-01' },
+    ]
+    await runGoldRateAlerts()
+    expect(h.sends).toHaveLength(2)
+    for (const send of h.sends) {
+      expect(send.messageParams?.headerMediaUrl).toBe('https://cdn/new.jpg')
+      expect(send.messageParams?.buttonParams).toEqual({ 0: 'collections/new-arrivals' })
+    }
+    const shown = h.db.rows('gold_rate_campaign_designs').find((d) => d.id === 'd-new')!
+    expect(shown).toMatchObject({ last_shown_on: '2026-12-14', times_shown: 1 })
+  })
+
+  it('image template with no design and no sample image reports why', async () => {
+    seed([sub('a', '919800000001', 'daily')])
+    Object.assign(h.db.rows('message_templates')[0], { header_type: 'image' })
+    const result = await runGoldRateAlerts()
+    expect(h.sends).toHaveLength(0)
+    expect(result.accounts[0].error).toMatch(/add a design/)
+  })
+
+  it('audience all_opted_in enrols opted-in contacts but never one who stopped alerts', async () => {
+    seed([sub('x', '919800000009', 'daily', { active: false, contact_id: 'c-stopped' })], {
+      audience: 'all_opted_in',
+    })
+    h.db.rows('contacts').push(
+      { id: 'c-new', account_id: ACC, phone: '919800000005', marketing_opt_in: true },
+      { id: 'c-stopped', account_id: ACC, phone: '919800000009', marketing_opt_in: true },
+      { id: 'c-no', account_id: ACC, phone: '919800000006', marketing_opt_in: false },
+    )
+    const added = await enrolOptedInContacts(h.db as never, ACC, 7100)
+    expect(added).toBe(1)
+    const rows = h.db.rows('gold_rate_subscriptions')
+    expect(rows.find((r) => r.contact_id === 'c-new')).toMatchObject({
+      frequency: 'daily',
+      active: true,
+      source: 'daily_campaign',
+    })
+    expect(rows.filter((r) => r.contact_id === 'c-stopped')).toHaveLength(1)
+    expect(rows.find((r) => r.contact_id === 'c-stopped')!.active).toBe(false)
+    expect(rows.some((r) => r.contact_id === 'c-no')).toBe(false)
   })
 })

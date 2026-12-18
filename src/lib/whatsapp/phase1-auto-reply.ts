@@ -2,7 +2,7 @@ import { format, isValid, parse } from 'date-fns'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { engineSendInteractiveButtons, engineSendInteractiveList, engineSendText } from '@/lib/flows/meta-send'
 import { getLatestGoldRates } from '@/lib/whatsapp/external-gold-rates'
-import { ALERT_RATE_SLOTS, rateKey } from '@/lib/gold-alerts/plan'
+import { ALERT_RATE_SLOTS, isRateQuestion, languageFromScript, rateKey } from '@/lib/gold-alerts/plan'
 import { handleWebsiteEnquiryFromInbound } from '@/lib/whatsapp/website-enquiry'
 import { maybeAskMarketingOptIn, maybeOfferGoldAlerts } from '@/lib/marketing/whatsapp-consent'
 
@@ -1074,6 +1074,41 @@ function languageFromButton(id: (typeof LANGUAGE_BUTTON_IDS)[number]): Preferred
   }
 }
 
+/** Today's rates, then the follow-up buttons and (once) the alert offer. */
+async function sendGoldRateFlow(args: {
+  accountId: string
+  userId: string
+  conversationId: string
+  contactId: string
+  language: PreferredLanguage
+}) {
+  await updateContactState(args.contactId, args.accountId, {
+    conversation_state: 'GOLD_RATE',
+    last_menu_type: null,
+  })
+  await sendMenuReply({ ...args, replyId: 'MENU_GOLD_RATE' })
+  const next = postGoldRateCopy(args.language)
+  await sendActionButtons({
+    accountId: args.accountId,
+    userId: args.userId,
+    conversationId: args.conversationId,
+    contactId: args.contactId,
+    bodyText: next.body,
+    buttons: next.buttons,
+  })
+  await updateContactState(args.contactId, args.accountId, {
+    conversation_state: 'FLOW_COMPLETED',
+    last_menu_type: 'post_gold_rate',
+    last_menu_sent_at: new Date().toISOString(),
+  })
+  await maybeOfferGoldAlerts({
+    accountId: args.accountId,
+    userId: args.userId,
+    conversationId: args.conversationId,
+    contactId: args.contactId,
+  })
+}
+
 export async function handlePhase1AutoReply(
   args: HandlePhase1AutoReplyArgs,
 ): Promise<boolean> {
@@ -1130,6 +1165,19 @@ export async function handlePhase1AutoReply(
       inboundText: args.inboundText.trim(),
     })
     if (websiteHandled) return true
+
+    // "gold rate?", "aaj ka bhav", "सोने का भाव", "આજનો ભાવ": answer
+    // straight away instead of showing the menu.
+    if (isRateQuestion(args.inboundText)) {
+      await sendGoldRateFlow({
+        accountId: args.accountId,
+        userId: args.userId,
+        conversationId: args.conversationId,
+        contactId: args.contactId,
+        language: preferredLanguage ?? languageFromScript(args.inboundText),
+      })
+      return true
+    }
   }
 
   if (isLanguageButtonReply(args.interactiveReplyId)) {
@@ -1389,37 +1437,12 @@ export async function handlePhase1AutoReply(
       return true
     }
 
-    await updateContactState(args.contactId, args.accountId, {
-      conversation_state: 'GOLD_RATE',
-      last_menu_type: null,
-    })
-    await sendMenuReply({
+    await sendGoldRateFlow({
       accountId: args.accountId,
       userId: args.userId,
       conversationId: args.conversationId,
       contactId: args.contactId,
       language,
-      replyId: args.interactiveReplyId,
-    })
-    const next = postGoldRateCopy(language)
-    await sendActionButtons({
-      accountId: args.accountId,
-      userId: args.userId,
-      conversationId: args.conversationId,
-      contactId: args.contactId,
-      bodyText: next.body,
-      buttons: next.buttons,
-    })
-    await updateContactState(args.contactId, args.accountId, {
-      conversation_state: 'FLOW_COMPLETED',
-      last_menu_type: 'post_gold_rate',
-      last_menu_sent_at: new Date().toISOString(),
-    })
-    await maybeOfferGoldAlerts({
-      accountId: args.accountId,
-      userId: args.userId,
-      conversationId: args.conversationId,
-      contactId: args.contactId,
     })
     return true
   }

@@ -6,7 +6,7 @@ import {
   subscribeToGoldAlerts,
   unsubscribeFromGoldAlerts,
 } from '@/lib/gold-alerts/subscriptions'
-import type { GoldAlertFrequency } from '@/lib/gold-alerts/plan'
+import { formatSendTime, type GoldAlertFrequency } from '@/lib/gold-alerts/plan'
 import { parseConsentKeyword, setMarketingConsent } from './consent'
 
 /**
@@ -27,6 +27,14 @@ export const GOLD_ALERT_BUTTON_IDS = [
   'GOLD_ALERT_WEEKLY',
   'GOLD_ALERT_BIG_MOVE',
 ] as const
+
+/**
+ * Quick-reply labels of the `daily_rate_invite` template, lower-cased
+ * without punctuation. Only a tap on a template button counts, so the
+ * same words typed in a chat are left to the other bots.
+ */
+const INVITE_YES = 'yes subscribe'
+const INVITE_NO = 'no thanks'
 
 const GOLD_ALERT_REOFFER_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -91,9 +99,14 @@ const COPY = {
     gu: ['દરરોજ', 'અઠવાડિયે એક વાર', 'મોટા ફેરફાર પર'],
   },
   goldSubscribed: {
-    en: (f: string) => `Done! You'll get ${f} gold & silver rate updates. Reply STOP ALERTS anytime to stop.`,
-    hi: (f: string) => `हो गया! आपको ${f} gold और silver rate updates मिलेंगे. बंद करने के लिए STOP ALERTS लिखें.`,
-    gu: (f: string) => `થઈ ગયું! તમને ${f} gold અને silver rate updates મળશે. બંધ કરવા માટે STOP ALERTS લખો.`,
+    en: (f: string, at: string) => `Done! You'll receive gold & silver rates ${f}${at ? ` at ${at}` : ''}. Reply STOP ALERTS anytime to stop.`,
+    hi: (f: string, at: string) => `हो गया! आपको ${f}${at ? ` ${at} बजे` : ''} gold और silver rates मिलेंगे. बंद करने के लिए STOP ALERTS लिखें.`,
+    gu: (f: string, at: string) => `થઈ ગયું! તમને ${f}${at ? ` ${at} વાગ્યે` : ''} gold અને silver rates મળશે. બંધ કરવા માટે STOP ALERTS લખો.`,
+  },
+  inviteDeclined: {
+    en: "No problem, we won't send you daily rates.",
+    hi: 'कोई बात नहीं, हम आपको रोज़ के rates नहीं भेजेंगे.',
+    gu: 'કોઈ વાંધો નહીં, અમે તમને રોજના rates નહીં મોકલીએ.',
   },
   frequencyLabel: {
     en: { daily: 'daily', weekly: 'weekly', big_move: 'big-move' },
@@ -138,8 +151,22 @@ async function current22k(): Promise<number | null> {
  * Handle consent keywords and consent buttons. Returns true when the
  * message was a consent action (the caller then skips other bots).
  */
+async function sendTimeLabel(accountId: string): Promise<string> {
+  const { data } = await supabaseAdmin()
+    .from('gold_rate_alert_settings')
+    .select('send_hour_ist, send_minute_ist')
+    .eq('account_id', accountId)
+    .maybeSingle()
+  return formatSendTime(data?.send_hour_ist ?? 10, data?.send_minute_ist ?? 0)
+}
+
 export async function handleConsentInbound(
-  target: Target & { text: string | null; interactiveReplyId: string | null },
+  target: Target & {
+    text: string | null
+    interactiveReplyId: string | null
+    /** Label of a tapped template quick-reply button. */
+    templateButtonText?: string | null
+  },
 ): Promise<boolean> {
   const replyId = target.interactiveReplyId
   const isOptInButton = MARKETING_OPT_IN_BUTTON_IDS.includes(
@@ -148,9 +175,13 @@ export async function handleConsentInbound(
   const isGoldButton = GOLD_ALERT_BUTTON_IDS.includes(
     replyId as (typeof GOLD_ALERT_BUTTON_IDS)[number],
   )
+  const inviteReply = (target.templateButtonText ?? '').toLowerCase().replace(/[.!?,]/g, '').trim()
+  const isInviteYes = inviteReply === INVITE_YES
+  const isInviteNo = inviteReply === INVITE_NO
+  const isButton = isOptInButton || isGoldButton || isInviteYes || isInviteNo
   // Typed text or a template quick-reply title ("Stop alerts").
-  const consentKeyword = isOptInButton || isGoldButton ? null : parseConsentKeyword(target.text)
-  if (!isOptInButton && !isGoldButton && !consentKeyword) return false
+  const consentKeyword = isButton ? null : parseConsentKeyword(target.text)
+  if (!isButton && !consentKeyword) return false
 
   const db = supabaseAdmin()
   const contact = await loadContact(target.accountId, target.contactId)
@@ -171,15 +202,37 @@ export async function handleConsentInbound(
     return true
   }
 
-  if (isGoldButton) {
-    const frequency = FREQUENCY_BY_BUTTON[replyId as (typeof GOLD_ALERT_BUTTON_IDS)[number]]
+  if (isInviteNo) {
+    // An existing subscriber is left as is; "Stop alerts" ends that.
+    if (await getActiveGoldSubscription(db, target.accountId, target.contactId)) return false
+    // An inactive row keeps the "all opted in" campaign from enrolling them.
+    await db.from('gold_rate_subscriptions').upsert(
+      {
+        account_id: target.accountId,
+        contact_id: target.contactId,
+        frequency: 'daily',
+        active: false,
+        source: 'daily_rate_invite',
+        unsubscribed_at: new Date().toISOString(),
+      },
+      { onConflict: 'contact_id', ignoreDuplicates: true },
+    )
+    await reply(COPY.inviteDeclined[l])
+    return true
+  }
+
+  if (isGoldButton || isInviteYes) {
+    const frequency = isInviteYes
+      ? 'daily'
+      : FREQUENCY_BY_BUTTON[replyId as (typeof GOLD_ALERT_BUTTON_IDS)[number]]
     await subscribeToGoldAlerts(db, {
       ...base,
       frequency,
-      source: 'whatsapp_bot',
+      source: isInviteYes ? 'daily_rate_invite' : 'whatsapp_bot',
       baseline22k: await current22k(),
     })
-    await reply(COPY.goldSubscribed[l](COPY.frequencyLabel[l][frequency]))
+    const at = frequency === 'big_move' ? '' : await sendTimeLabel(target.accountId)
+    await reply(COPY.goldSubscribed[l](COPY.frequencyLabel[l][frequency], at))
     return true
   }
 

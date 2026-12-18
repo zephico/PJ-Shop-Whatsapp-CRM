@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhatsApp Simulator (local test)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #d1d7db; display: flex; justify-content: center; gap: 24px; padding: 24px; min-height: 100vh; }
+  .phone { width: 400px; height: calc(100vh - 48px); max-height: 860px; background: #efeae2; border-radius: 22px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 8px 30px rgba(0,0,0,.2); }
+  header { background: #075e54; color: #fff; padding: 12px 16px; }
+  header b { display: block; font-size: 16px; }
+  header small { opacity: .8; }
+  #chat { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .msg { max-width: 82%; padding: 7px 10px; border-radius: 8px; white-space: pre-wrap; word-wrap: break-word; box-shadow: 0 1px .5px rgba(0,0,0,.13); }
+  .in { align-self: flex-end; background: #d9fdd3; }
+  .out { align-self: flex-start; background: #fff; }
+  .meta { font-size: 11px; color: #667781; text-align: right; margin-top: 2px; }
+  .tag { font-size: 11px; color: #027eb5; font-weight: 600; margin-bottom: 3px; }
+  .btns { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+  .btns button { background: #fff; border: 1px solid #d1d7db; color: #027eb5; border-radius: 8px; padding: 8px; font: inherit; cursor: pointer; }
+  .btns button:hover { background: #f0f2f5; }
+  .btns small { color: #667781; display: block; font-size: 12px; }
+  form { display: flex; gap: 8px; padding: 10px; background: #f0f2f5; }
+  form input { flex: 1; padding: 10px 14px; border-radius: 20px; border: none; font: inherit; font-size: 16px; }
+  form button { background: #00a884; color: #fff; border: none; border-radius: 20px; padding: 0 18px; font: inherit; cursor: pointer; }
+  .side { width: 300px; background: #fff; border-radius: 12px; padding: 16px; height: fit-content; }
+  .side h2 { font-size: 16px; margin: 0 0 8px; }
+  .side label { display: block; font-size: 13px; color: #54656f; margin-top: 10px; }
+  .side input { width: 100%; padding: 8px; border: 1px solid #d1d7db; border-radius: 6px; font: inherit; }
+  .side button { width: 100%; margin-top: 8px; padding: 9px; border-radius: 6px; border: 1px solid #00a884; background: #fff; color: #008069; font: inherit; cursor: pointer; }
+  .side button.primary { background: #00a884; color: #fff; }
+  .hint { font-size: 13px; color: #54656f; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chips button { width: auto; margin: 0; padding: 5px 10px; font-size: 13px; }
+  #status { font-size: 12px; color: #667781; margin-top: 10px; min-height: 1em; }
+</style></head>
+<body>
+<div class="phone">
+  <header><b>Pradeep Jewellers (local test)</b><small id="who"></small></header>
+  <div id="chat"></div>
+  <form id="f"><input id="t" placeholder="Type a message" autocomplete="off"><button>Send</button></form>
+</div>
+<div class="side">
+  <h2>WhatsApp simulator</h2>
+  <p class="hint">Messages go to your local CRM exactly as Meta would send them. Replies appear on the left. Nothing reaches real WhatsApp.</p>
+  <label>Customer phone</label><input id="phone" value="919900000050">
+  <label>Customer name</label><input id="name" value="Test Customer">
+  <div class="chips">
+    <button data-say="hi">hi</button><button data-say="STOP">STOP</button><button data-say="START">START</button>
+    <button data-say="stop alerts">stop alerts</button><button data-say="बंद करो">बंद करो</button>
+  </div>
+  <button class="primary" id="gold">Run gold alert job now</button>
+  <button id="crm">Open CRM inbox</button>
+  <button id="clear">Clear my sent bubbles</button>
+  <div id="status"></div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id)
+// Same wording as the templates in tools/local/seed.mjs.
+const TEMPLATE_BODIES = {
+  daily_rate_invite: "Would you like today's gold and silver rates from Pradeep Jewellers every day at 10:30 AM on WhatsApp?",
+  gold_rate_alert: "Today's rates at Pradeep Jewellers ({{1}})\n\n24K Gold: {{2}}/g\n22K Gold: {{3}}/g\n18K Gold: {{4}}/g\n14K Gold: {{5}}/g\n10K Gold: {{6}}/g\n9K Gold: {{7}}/g\nSilver 999: {{8}}/g\nSilver 925: {{9}}/g\n\nRates exclude making charges and GST.",
+}
+const chat = $('chat'); let last = ''
+const phone = () => $('phone').value.replace(/\D/g, '')
+async function send(kind, text, id) {
+  $('status').textContent = 'Sending…'
+  const r = await fetch('/api/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: phone(), name: $('name').value, kind, text, id }) }).then((r) => r.json())
+  $('status').textContent = r.status === 200 ? 'Delivered to CRM' : `CRM webhook answered HTTP ${r.status}`
+  setTimeout(load, 800); setTimeout(load, 2500)
+}
+function btn(label, onclick, sub) { const b = document.createElement('button'); b.textContent = label; if (sub) { const s = document.createElement('small'); s.textContent = sub; b.appendChild(s) } b.onclick = onclick; return b }
+function render(items) {
+  chat.innerHTML = ''
+  for (const m of items) {
+    const d = document.createElement('div'); d.className = 'msg ' + m.dir
+    if (m.dir === 'in') { d.textContent = m.kind === 'text' ? m.text : `👆 ${m.text}` }
+    else {
+      const b = m.body; let text = '', btns = null
+      if (b.type === 'text') text = b.text.body
+      else if (b.type === 'interactive') {
+        const i = b.interactive
+        text = [i.header?.text, i.body?.text, i.footer?.text].filter(Boolean).join('\n\n')
+        btns = document.createElement('div'); btns.className = 'btns'
+        for (const x of i.action?.buttons ?? []) btns.appendChild(btn(x.reply.title, () => send('button_reply', x.reply.title, x.reply.id)))
+        for (const s of i.action?.sections ?? []) for (const row of s.rows ?? []) btns.appendChild(btn(row.title, () => send('list_reply', row.title, row.id), row.description))
+        if (i.type === 'cta_url') btns.appendChild(btn(i.action?.parameters?.display_text || 'Open link', () => window.open(i.action.parameters.url)))
+      } else if (b.type === 'template') {
+        const t = b.template
+        const params = (t.components ?? []).flatMap((c) => (c.parameters ?? []).map((p) => p.text ?? p.type)).join(' | ')
+        d.innerHTML = '<div class="tag"></div>'; d.firstChild.textContent = `Template: ${t.name} (${t.language?.code})`
+        const values = (t.components ?? []).filter((c) => c.type === 'body').flatMap((c) => c.parameters ?? []).map((p) => p.text)
+        const body = TEMPLATE_BODIES[t.name]
+        text = body ? body.replace(/\{\{(\d+)\}\}/g, (m, n) => values[n - 1] ?? m) : params ? `Values: ${params}` : '(no variables)'
+        if (t.name === 'daily_rate_invite') { btns = document.createElement('div'); btns.className = 'btns'; for (const l of ['Yes, subscribe', 'No thanks']) btns.appendChild(btn(l, () => send('template_button', l))) }
+        if (t.name === 'gold_rate_alert') { btns = document.createElement('div'); btns.className = 'btns'; btns.appendChild(btn('Chat now', () => send('template_button', 'Chat now'))); btns.appendChild(btn('Stop alerts', () => send('template_button', 'Stop alerts'))) }
+      } else if (['image', 'video', 'document', 'audio'].includes(b.type)) text = `[${b.type}] ${b[b.type]?.caption ?? ''} ${b[b.type]?.link ?? ''}`
+      else text = `[${b.type}]`
+      d.appendChild(document.createTextNode(text)); if (btns) d.appendChild(btns)
+    }
+    const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = new Date(m.at).toLocaleTimeString(); d.appendChild(meta)
+    chat.appendChild(d)
+  }
+  chat.scrollTop = chat.scrollHeight
+}
+async function load() {
+  $('who').textContent = '+' + phone()
+  const { items } = await fetch('/api/chat?phone=' + phone()).then((r) => r.json())
+  const key = JSON.stringify(items); if (key !== last) { last = key; render(items) }
+}
+$('f').onsubmit = (e) => { e.preventDefault(); const v = $('t').value.trim(); if (v) { $('t').value = ''; send('text', v) } }
+document.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => send('text', b.dataset.say)))
+$('gold').onclick = async () => { $('status').textContent = 'Running gold alert job…'; const r = await fetch('/api/run-gold-alerts', { method: 'POST' }).then((r) => r.json()); $('status').textContent = 'Gold job: ' + JSON.stringify(r.result); setTimeout(load, 1000) }
+$('crm').onclick = () => window.open('http://localhost:3000/inbox')
+$('clear').onclick = async () => { await fetch('/api/clear', { method: 'POST' }); last = ''; load() }
+$('phone').onchange = () => { last = ''; load() }
+setInterval(load, 1500); load()
+</script>
+</body></html>

@@ -25,8 +25,9 @@ export function formatHumanModeRemaining(
   now: number = Date.now(),
 ): string {
   if (!isHumanModeActive(until, now)) return ''
-  const mins = Math.ceil((Date.parse(until as string) - now) / 60_000)
-  if (mins < 1) return '<1m'
+  const remainingMs = Date.parse(until as string) - now
+  if (remainingMs < 60_000) return '<1m'
+  const mins = Math.ceil(remainingMs / 60_000)
   const h = Math.floor(mins / 60)
   const m = mins % 60
   return h > 0 ? `${h}h ${m}m` : `${m}m`

@@ -125,6 +125,17 @@ Full walkthrough with screenshots:
 > (Vercel, Railway, your own VPS). Hostinger is recommended, not
 > required._
 
+## Development workflow (Pradeep Jewellers)
+
+Local stack with a WhatsApp simulator, tests, branches and releases: see [docs/sdlc.md](docs/sdlc.md).
+
+```bash
+npm ci && npm run local:db && npm run local:seed
+npm run local:dev    # http://localhost:3000
+npm run local:sim    # http://localhost:3200
+npm test && npm run test:db && npm run test:e2e
+```
+
 ## Documentation
 
 Full self-host documentation — Supabase migrations, WhatsApp Business
