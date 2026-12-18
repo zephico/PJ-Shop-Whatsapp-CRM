@@ -30,7 +30,9 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [{ url: "/icon" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
   },
+  appleWebApp: { capable: true, title: "WACRM", statusBarStyle: "black-translucent" },
   formatDetection: {
     email: false,
     address: false,

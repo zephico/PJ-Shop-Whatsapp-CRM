@@ -10,7 +10,7 @@ type Filter = (row: Row) => boolean
 let idSeq = 0
 
 class FakeQuery implements PromiseLike<{ data: unknown; error: null | { message: string }; count?: number }> {
-  private op: 'select' | 'insert' | 'update' | 'upsert' | null = null
+  private op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' | null = null
   private filters: Filter[] = []
   private payload: Row | Row[] | null = null
   private onConflict: string | null = null
@@ -28,6 +28,10 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: null | { message:
   insert(rows: Row | Row[]) {
     this.op = 'insert'
     this.payload = rows
+    return this
+  }
+  delete() {
+    this.op = 'delete'
     return this
   }
   update(patch: Row) {
@@ -87,6 +91,9 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: null | { message:
       const list = Array.isArray(this.payload) ? this.payload : [this.payload!]
       data = list.map((r) => ({ id: `id-${++idSeq}`, ...r }))
       rows.push(...data)
+    } else if (this.op === 'delete') {
+      data = rows.filter(match)
+      this.db.tables[this.table] = rows.filter((r) => !match(r))
     } else if (this.op === 'update') {
       data = rows.filter(match)
       for (const r of data) Object.assign(r, this.payload)

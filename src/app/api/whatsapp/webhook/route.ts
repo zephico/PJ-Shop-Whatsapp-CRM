@@ -13,6 +13,7 @@ import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { isHumanModeActive } from '@/lib/human-mode'
 import { notifyTelegramIncomingMessage } from '@/lib/telegram/notifier'
+import { notifyPushIncomingMessage } from '@/lib/push/notify'
 import { handlePhase1AutoReply } from '@/lib/whatsapp/phase1-auto-reply'
 import { captureContactPreferencesFromInbound } from '@/lib/whatsapp/contact-preferences'
 import {
@@ -796,6 +797,18 @@ async function processMessage(
       whatsappMessageId: message.id,
       error: error instanceof Error ? error.message : error,
     })
+  })
+
+  // Mobile push notification. Awaited (it never throws and is capped at
+  // a few seconds) because serverless may freeze the function once the
+  // response is sent.
+  await notifyPushIncomingMessage({
+    accountId,
+    conversationId: conversation.id,
+    contactName: contactRecord.name ?? contactName,
+    contactPhone: contactRecord.phone,
+    contentType,
+    contentText,
   })
 
   // If this contact was a recent broadcast recipient, flag the reply
