@@ -7,11 +7,12 @@ export const maxDuration = 60
 /**
  * Send due gold / silver rate alerts (requirements doc #08).
  *
- * Called once a day at 10:30 AM IST (05:00 UTC) by Supabase pg_cron
- * (scripts/schedule-cron.sql) with the shared secret in `x-cron-secret`.
- * Each run sends to subscribers who are due and not yet alerted today
- * (IST). A run cut short is not retried until the next day, unless this
- * URL is called again by hand.
+ * Called at 10:30 AM IST and again at 11:00 AM IST (05:00 and 05:30 UTC)
+ * by Supabase pg_cron (scripts/schedule-cron.sql) with the shared secret
+ * in `x-cron-secret`. Each run sends to subscribers who are due and not
+ * yet alerted today (IST), so the 11:00 run only retries what the 10:30
+ * run failed or did not reach. After that, nothing is retried until the
+ * next day unless this URL is called again by hand.
  */
 export async function GET(request: Request) {
   // Static env access so Next.js inlines the values at build time

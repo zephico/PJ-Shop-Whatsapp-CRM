@@ -15,19 +15,21 @@
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net;
 
--- Gold / silver rate alerts — once a day at 10:30 AM IST.
--- pg_cron runs in UTC: 05:00 UTC = 10:30 AM IST. Keep this in step with
--- the send time in Settings > Marketing & alerts (10:30). The app only
--- sends at or after that time, so a later cron time still works but an
--- earlier one sends nothing.
--- One run a day means: a customer who subscribes after 10:30 waits for
--- the next day, and nobody is retried if that single run fails. A run
--- sends for about 40 seconds (8 at a time); anyone left over also waits
--- until the next day. To resend by hand, call the cron URL below with
--- the x-cron-secret header.
+-- Gold / silver rate alerts — 10:30 AM IST, and once more at 11:00 AM IST.
+-- pg_cron runs in UTC: 05:00 UTC = 10:30 IST, 05:30 UTC = 11:00 IST. Keep
+-- the first time in step with the send time in Settings > Marketing &
+-- alerts (10:30). The app only sends at or after that time, so a later
+-- cron time still works but an earlier one sends nothing.
+-- The 11:00 run is the retry. A customer is marked as sent only after
+-- their message goes out, and every run skips customers already sent
+-- today. So if 10:30 reached everyone, 11:00 sends nothing; if some or all
+-- sends failed or ran out of time (a run sends for about 40 seconds, 8 at
+-- a time), 11:00 sends to just those customers. It also reaches anyone who
+-- subscribed between 10:30 and 11:00. There is no third try: to resend
+-- by hand, call the cron URL below with the x-cron-secret header.
 SELECT cron.schedule(
   'gold-rate-alerts',
-  '0 5 * * *',
+  '0,30 5 * * *',
   $$
   SELECT net.http_get(
     url := '<APP_URL>/api/gold-rates/alerts/cron',
