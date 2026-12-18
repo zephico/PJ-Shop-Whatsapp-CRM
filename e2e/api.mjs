@@ -231,5 +231,34 @@ r = await api(owner, '/api/gold-rates/alerts/settings')
 console.log('    subscriber counts:', JSON.stringify(r.json?.subscribers ?? r.json?.counts), '| runs:', (r.json?.runs ?? []).map((x) => `${x.kind}:${x.sent}/${x.recipients}`).join(' '))
 check('settings page shows the runs', (r.json?.runs ?? []).length >= 3)
 
+section('8. Repeated messages: the bot ignores the same message sent again')
+{
+  const phone = '919' + String(Date.now()).slice(-9)
+  const botReplies = () => sends(since()).length
+  const customerRows = async () => {
+    const c = await contactByPhone(phone)
+    const { data: conv } = await admin.from('conversations').select('id').eq('contact_id', c.id).maybeSingle()
+    return (await admin.from('messages').select('content_text').eq('conversation_id', conv.id).eq('sender_type', 'customer')).data ?? []
+  }
+  since()
+  await say(phone, 'hi')
+  check('first "hi" gets the bot reply', botReplies() > 0)
+  await say(phone, 'hi')
+  check('the same "hi" again gets no reply', botReplies() === 0)
+  await say(phone, '  HI ')
+  check('"  HI " (same, different case and spaces) gets no reply', botReplies() === 0)
+  check('every message is still saved for the team (3 customer messages)', (await customerRows()).length === 3, String((await customerRows()).length))
+  await say(phone, 'hello')
+  check('a different message gets a reply', botReplies() > 0)
+  await tap(phone, 'LANG_EN', 'English')
+  check('first tap of a button gets a reply', botReplies() > 0)
+  await tap(phone, 'LANG_EN', 'English')
+  check('the same button tapped again gets no reply', botReplies() === 0)
+  await say(phone, 'STOP')
+  check('STOP is answered', botReplies() > 0)
+  await say(phone, 'STOP')
+  check('STOP sent again is still answered, never ignored', botReplies() > 0)
+}
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)
