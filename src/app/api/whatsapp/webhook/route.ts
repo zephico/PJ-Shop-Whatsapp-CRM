@@ -20,6 +20,7 @@ import {
   type WhatsAppMessageReferral,
 } from '@/lib/whatsapp/customer-acquisition'
 import { handleConsentInbound } from '@/lib/marketing/whatsapp-consent'
+import { isRepeatOfPrevious } from '@/lib/whatsapp/repeat-message'
 import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
@@ -696,6 +697,17 @@ async function processMessage(
     .eq('sender_type', 'customer')
   const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0
 
+  // The customer's previous message, read BEFORE this one is stored, so
+  // a repeat can be spotted below and left unanswered by the bot.
+  const { data: previousInbound } = await supabaseAdmin()
+    .from('messages')
+    .select('content_type, content_text, interactive_reply_id, created_at')
+    .eq('conversation_id', conversation.id)
+    .eq('sender_type', 'customer')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
   const { data: insertedMessage, error: msgError } = await supabaseAdmin()
     .from('messages')
     .insert({
@@ -849,9 +861,36 @@ async function processMessage(
       error: error instanceof Error ? error.message : error,
     })
   }
+  // Same message as the customer's previous one, within 10 minutes: the
+  // bot ignores it. The message is already stored and visible in the inbox.
+  // STOP / START were handled above and are never treated as repeats.
+  const isRepeat =
+    !consentHandled &&
+    isRepeatOfPrevious(
+      {
+        contentType,
+        text: contentText ?? message.text?.body ?? null,
+        replyId: interactiveReplyId,
+        at: parseInt(message.timestamp) * 1000,
+      },
+      previousInbound
+        ? {
+            contentType: previousInbound.content_type,
+            text: previousInbound.content_text,
+            replyId: previousInbound.interactive_reply_id,
+            at: Date.parse(previousInbound.created_at),
+          }
+        : null,
+    )
+  if (isRepeat) {
+    console.info('[webhook] repeated message ignored by the bot', {
+      conversationId: conversation.id,
+      contactId: contactRecord.id,
+    })
+  }
   let phase1Handled = consentHandled
   try {
-    if (!humanMode && !consentHandled) phase1Handled = await handlePhase1AutoReply({
+    if (!humanMode && !consentHandled && !isRepeat) phase1Handled = await handlePhase1AutoReply({
       accountId,
       userId: configOwnerUserId,
       conversationId: conversation.id,
@@ -875,7 +914,7 @@ async function processMessage(
     })
   }
 
-  const flowResult = phase1Handled || humanMode || consentHandled
+  const flowResult = phase1Handled || humanMode || consentHandled || isRepeat
     ? { consumed: true }
     : await dispatchInboundToFlows({
         accountId,
