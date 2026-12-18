@@ -1,8 +1,8 @@
 /**
  * Pure scheduling logic for gold / silver rate alerts (requirements
- * doc #08). The cron route runs every ~15 minutes; each run sends to
- * subscribers who are due and have not been alerted yet today (IST),
- * so a run that stops early is simply finished by the next one.
+ * doc #08). The cron route runs at 10:30 and 11:00 AM IST; each run
+ * sends to subscribers who are due and have not been alerted yet today
+ * (IST), so the second run only retries those the first did not reach.
  */
 
 export type GoldAlertFrequency = 'daily' | 'weekly' | 'big_move'

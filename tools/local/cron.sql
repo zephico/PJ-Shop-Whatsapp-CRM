@@ -2,7 +2,9 @@
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net;
 
--- Gold / silver rate alerts — every 15 minutes.
+-- Gold / silver rate alerts — every 15 minutes here so local tests can send
+-- soon after changing the time. Production runs once a day at 10:30 AM IST
+-- (scripts/schedule-cron.sql).
 SELECT cron.schedule(
   'gold-rate-alerts',
   '*/15 * * * *',
