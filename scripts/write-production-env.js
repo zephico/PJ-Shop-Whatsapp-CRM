@@ -35,7 +35,14 @@ if (missing.length > 0) {
 
 // Optional: written only when set. CRON_SECRET guards the scheduled
 // endpoints (/api/gold-rates/alerts/cron, /api/automations/cron).
-const OPTIONAL_VARS = ['CRON_SECRET', 'AUTOMATION_CRON_SECRET']
+const OPTIONAL_VARS = [
+  'CRON_SECRET',
+  'AUTOMATION_CRON_SECRET',
+  // Web push (mobile notifications). Feature stays off when unset.
+  'NEXT_PUBLIC_VAPID_PUBLIC_KEY',
+  'VAPID_PRIVATE_KEY',
+  'VAPID_SUBJECT',
+]
 
 const envPath = path.join(process.cwd(), '.env.production')
 const presentOptional = OPTIONAL_VARS.filter((name) => process.env[name]?.trim())
