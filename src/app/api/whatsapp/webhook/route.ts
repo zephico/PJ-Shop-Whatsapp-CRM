@@ -12,7 +12,9 @@ import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { isHumanModeActive } from '@/lib/human-mode'
-import { notifyTelegramIncomingMessage } from '@/lib/telegram/notifier'
+// Telegram incoming-message notifications are switched off (web push replaces
+// them). Re-enable the import and the call further down to use them again.
+// import { notifyTelegramIncomingMessage } from '@/lib/telegram/notifier'
 import { notifyPushIncomingMessage } from '@/lib/push/notify'
 import { handlePhase1AutoReply } from '@/lib/whatsapp/phase1-auto-reply'
 import { captureContactPreferencesFromInbound } from '@/lib/whatsapp/contact-preferences'
@@ -782,22 +784,24 @@ async function processMessage(
     console.error('Error updating conversation:', convError)
   }
 
-  void notifyTelegramIncomingMessage({
-    accountId,
-    conversationId: conversation.id,
-    contactId: contactRecord.id,
-    contactName: contactRecord.name ?? contactName,
-    contactPhone: contactRecord.phone,
-    contentType,
-    contentText,
-    whatsappMessageId: message.id,
-  }).catch((error) => {
-    console.error('[telegram] inbound notification failed:', {
-      conversationId: conversation.id,
-      whatsappMessageId: message.id,
-      error: error instanceof Error ? error.message : error,
-    })
-  })
+  // Telegram notification disabled: web push is used instead. Uncomment to
+  // bring it back (also restore the import at the top of this file).
+  // void notifyTelegramIncomingMessage({
+  //   accountId,
+  //   conversationId: conversation.id,
+  //   contactId: contactRecord.id,
+  //   contactName: contactRecord.name ?? contactName,
+  //   contactPhone: contactRecord.phone,
+  //   contentType,
+  //   contentText,
+  //   whatsappMessageId: message.id,
+  // }).catch((error) => {
+  //   console.error('[telegram] inbound notification failed:', {
+  //     conversationId: conversation.id,
+  //     whatsappMessageId: message.id,
+  //     error: error instanceof Error ? error.message : error,
+  //   })
+  // })
 
   // Mobile push notification. Awaited (it never throws and is capped at
   // a few seconds) because serverless may freeze the function once the
