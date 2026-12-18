@@ -23,7 +23,7 @@ Anyone who taps **Stop alerts** or replies **STOP** is never sent again. Contact
    - Buttons: **URL** "View catalog" with the dynamic address `https://pradeepjewellers.in/{{1}}` (sample `https://pradeepjewellers.in/jewellery`); **Quick reply** "Chat now"; **Quick reply** "Stop alerts".
    - Optional: the same in Hindi (`hi`) and Gujarati (`gu`).
 2. **Production environment variables** (Amplify, `prod` branch): check that `GOLD_RATES_SUPABASE_URL`, `GOLD_RATES_SUPABASE_ANON_KEY`, `GOLD_RATES_TENANT_ID` and `CRON_SECRET` are set.
-3. **Schedule the job** if not done yet: run `scripts/schedule-cron.sql` once in the production Supabase SQL editor, with the live app URL and `CRON_SECRET` filled in. It calls the alert job every 15 minutes; the job itself only sends once a day per customer.
+3. **Schedule the job** if not done yet: run `scripts/schedule-cron.sql` once in the production Supabase SQL editor, with the live app URL and `CRON_SECRET` filled in. It calls the alert job once a day at 10:30 AM IST (05:00 UTC); a customer gets at most one message a day. A customer who subscribes after 10:30 gets their first rates the next day, and a run that fails or runs out of time (about 40 seconds, 8 sends at a time) is not retried until the next day. To resend by hand, call `/api/gold-rates/alerts/cron` with the `x-cron-secret` header.
 
 ## 2. Release
 
