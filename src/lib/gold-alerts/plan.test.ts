@@ -135,6 +135,25 @@ describe('full board layout (doc #08)', () => {
     ).toEqual(['14/12/2026', '₹7,100', '₹7,745', '₹95'])
   })
 
+  it('3-variable templates get only the date, 22K gold and silver 999', () => {
+    expect(
+      buildAlertTemplateParams(
+        { rate22k: 7100, rate24k: 7745, rateSilver: 95, byKey: { 'gold:18K': 5810, 'silver:925': 88 } },
+        MON_11_IST,
+        3,
+      ),
+    ).toEqual(['14/12/2026', '₹7,100', '₹95'])
+  })
+
+  it('3-variable template shows N/A for a missing rate and falls back to the feed for silver', () => {
+    expect(
+      buildAlertTemplateParams({ rate22k: null, rate24k: 7745, rateSilver: null }, MON_11_IST, 3),
+    ).toEqual(['14/12/2026', 'N/A', 'N/A'])
+    expect(
+      buildAlertTemplateParams({ rate22k: 7100, rate24k: 7745, rateSilver: null, byKey: { 'silver:999': 96 } }, MON_11_IST, 3),
+    ).toEqual(['14/12/2026', '₹7,100', '₹96'])
+  })
+
   it('normalizes purity labels from the feed', () => {
     expect(['22K', '22 KT', '22k', '22 Karat', '09K'].map(normalizePurity)).toEqual(['22K', '22K', '22K', '22K', '9K'])
     expect(['999', '999 Fine', '925'].map(normalizePurity)).toEqual(['999', '999', '925'])
