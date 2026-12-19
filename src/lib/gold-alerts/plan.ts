@@ -175,12 +175,17 @@ export function countTemplateVariables(body: string | null | undefined): number 
 /** Template variables for the full layout: date + every slot. */
 export const FULL_ALERT_VARIABLES = 1 + ALERT_RATE_SLOTS.length
 
+/** Template variables for the short layout: date, 22K gold, silver 999. */
+export const SHORT_ALERT_VARIABLES = 3
+
 /**
  * Body variables of the gold alert template. A template with
  * FULL_ALERT_VARIABLES variables gets the date and all eight board rates
- * ({{2}} 24K … {{9}} silver 925). Anything smaller gets the original
- * layout — {{1}} date, {{2}} 22K, {{3}} 24K, {{4}} silver 999 — so an
- * already-approved 4-variable template keeps working.
+ * ({{2}} 24K … {{9}} silver 925). A template with exactly 3 variables gets
+ * the short layout — {{1}} date, {{2}} 22K gold, {{3}} silver 999. Anything
+ * else gets the original layout — {{1}} date, {{2}} 22K, {{3}} 24K,
+ * {{4}} silver 999 — so an already-approved 4-variable template keeps
+ * working.
  */
 export function buildAlertTemplateParams(
   rates: AlertRates,
@@ -190,6 +195,9 @@ export function buildAlertTemplateParams(
   const { date } = istParts(now)
   const [y, m, d] = date.split('-')
   const day = `${d}/${m}/${y}`
+  if (variableCount === SHORT_ALERT_VARIABLES) {
+    return [day, formatRate(rates.rate22k), formatRate(rates.rateSilver ?? rates.byKey?.[rateKey('silver', '999')])]
+  }
   if (variableCount >= FULL_ALERT_VARIABLES) {
     const byKey: Record<string, number | null | undefined> = {
       [rateKey('gold', '22K')]: rates.rate22k,
