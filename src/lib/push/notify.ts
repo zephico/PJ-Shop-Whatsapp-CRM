@@ -1,4 +1,5 @@
-import { buildPushPayload } from './format'
+import { buildAssignmentPayload, buildPushPayload } from './format'
+import type { PushPayload } from './format'
 import { isPushConfigured, sendPush } from './send'
 
 /** The webhook never waits longer than this for the push services. */
@@ -18,11 +19,36 @@ export async function notifyPushIncomingMessage(args: {
   contentText: string | null
 }): Promise<void> {
   if (!isPushConfigured()) return
+  await sendWithinBudget({ accountId: args.accountId }, buildPushPayload(args))
+}
+
+/**
+ * Tell one staff member that a chat was assigned to them. Goes only to
+ * that person's own devices, never to the rest of the team. Never throws.
+ */
+export async function notifyPushAssignment(args: {
+  accountId: string
+  assigneeUserId: string
+  assignerName: string | null
+  conversationId: string
+  contactName: string | null
+  contactPhone: string | null
+}): Promise<void> {
+  if (!isPushConfigured()) return
+  await sendWithinBudget(
+    { accountId: args.accountId, userId: args.assigneeUserId },
+    buildAssignmentPayload(args),
+  )
+}
+
+async function sendWithinBudget(
+  target: { accountId: string; userId?: string },
+  payload: PushPayload,
+): Promise<void> {
   try {
-    const payload = buildPushPayload(args)
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
-      sendPush({ accountId: args.accountId, payload }),
+      sendPush({ ...target, payload }),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, NOTIFY_BUDGET_MS)
       }),
