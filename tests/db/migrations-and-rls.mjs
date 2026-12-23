@@ -164,5 +164,35 @@ const r = await one(`SELECT refresh_purchase_summary($1, $2::uuid[]) n`, [accA, 
 check('B cannot recompute A totals through the function (RLS applies)', r.n === 0, `n=${r.n}`)
 await db.exec(`RESET ROLE`)
 
+console.log('\nbirthday wishes')
+await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2027)`, [accA, c1])
+threw = false; try { await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2027)`, [accA, c1]) } catch { threw = true }
+check('a customer cannot be wished twice in the same year', threw)
+await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2028)`, [accA, c1])
+check('but can be wished again next year', true)
+threw = false; try { await q(`INSERT INTO marketing_message_log(account_id, contact_id, kind) VALUES ($1,$2,'birthday')`, [accA, c1]) } catch { threw = true }
+check('marketing log accepts the birthday kind', !threw)
+threw = false; try { await q(`INSERT INTO birthday_wish_settings(account_id, send_hour_ist) VALUES ($1, 3)`, [accA]) } catch { threw = true }
+check('send hour outside 6-21 is rejected', threw)
+await db.exec(`SET ROLE authenticated`)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uAgent])
+threw = false; try { await q(`INSERT INTO birthday_wish_settings(account_id, enabled) VALUES ($1, true)`, [accA]) } catch { threw = true }
+check('agent cannot change birthday settings (admin only)', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uA])
+await q(`INSERT INTO birthday_wish_settings(account_id, enabled, template_name) VALUES ($1, true, 'birthday_wish')`, [accA])
+check('owner can change birthday settings', true)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
+check('owner B cannot read A birthday settings', (await q(`SELECT 1 FROM birthday_wish_settings`)).length === 0)
+check('owner B cannot read A birthday history', (await q(`SELECT 1 FROM birthday_wish_sent`)).length === 0)
+await db.exec(`RESET ROLE`)
+
+console.log('\nconversation states (anniversary question)')
+for (const st of ['AWAITING_ANNIVERSARY_CONSENT', 'AWAITING_ANNIVERSARY', 'AWAITING_BIRTHDAY', 'HUMAN_HANDOFF']) {
+  threw = false; try { await q(`UPDATE contacts SET conversation_state = $2 WHERE id = $1`, [c1, st]) } catch { threw = true }
+  check(`contacts accept the ${st} state`, !threw)
+}
+threw = false; try { await q(`UPDATE contacts SET conversation_state = 'NOT_A_STATE' WHERE id = $1`, [c1]) } catch { threw = true }
+check('unknown conversation states are rejected', threw)
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

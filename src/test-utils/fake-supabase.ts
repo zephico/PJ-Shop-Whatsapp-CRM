@@ -61,6 +61,16 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: null | { message:
     this.filters.push((r) => (r[col] as string | number) <= v)
     return this
   }
+  /** Only the "col.not.is.null" form, comma-separated (any one must hold). */
+  or(expr: string) {
+    const terms = expr.split(',').map((t) => {
+      const m = /^(\w+)\.not\.is\.null$/.exec(t.trim())
+      if (!m) throw new Error(`FakeSupabase.or: unsupported filter "${t}"`)
+      return m[1]
+    })
+    this.filters.push((r) => terms.some((col) => r[col] != null))
+    return this
+  }
   order() {
     return this
   }

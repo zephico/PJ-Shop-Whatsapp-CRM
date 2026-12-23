@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
@@ -15,6 +15,7 @@ import {
   type AudienceConfig,
 } from '@/hooks/use-broadcast-sending';
 import { isMarketingCategory } from '@/lib/marketing/consent';
+import { clearBroadcastPrefill, readBroadcastPrefill } from '@/lib/occasions/prefill';
 import { Check } from 'lucide-react';
 
 const steps = [
@@ -31,12 +32,21 @@ export default function NewBroadcastPage() {
 
   const [currentStep, setCurrentStep] = useState(0);
   const [template, setTemplate] = useState<MessageTemplate | null>(null);
-  const [audience, setAudience] = useState<AudienceConfig>({ type: 'all' });
+  // Customers picked on the Occasions page arrive as the audience.
+  const [audience, setAudience] = useState<AudienceConfig>(() => {
+    const picked = readBroadcastPrefill();
+    return picked ? { type: 'csv', csvContacts: picked } : { type: 'all' };
+  });
   const [variables, setVariables] = useState<
     Record<string, { type: 'static' | 'field' | 'custom_field'; value: string }>
   >({});
   const [headerMediaUrl, setHeaderMediaUrl] = useState('');
   const [name, setName] = useState('');
+
+  // The prefill is cleared once the page is up, so a refresh starts fresh.
+  useEffect(() => {
+    clearBroadcastPrefill();
+  }, []);
 
   async function handleSend() {
     if (!template) return;
