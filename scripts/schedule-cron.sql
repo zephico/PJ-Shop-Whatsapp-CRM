@@ -53,6 +53,23 @@ SELECT cron.schedule(
   $$
 );
 
+-- Birthday wishes — 10:00 AM IST, and once more at 10:30 AM IST.
+-- 04:30 UTC = 10:00 IST, 05:00 UTC = 10:30 IST. Keep the first time in
+-- step with the send time in Settings > Marketing & alerts > Birthday
+-- wishes (the app only sends at or after that time). The second run only
+-- retries customers not yet wished this year, so nobody gets two messages.
+SELECT cron.schedule(
+  'birthday-wishes',
+  '30 4,5 * * *',
+  $$
+  SELECT net.http_get(
+    url := '<APP_URL>/api/birthday-wishes/cron',
+    headers := jsonb_build_object('x-cron-secret', '<CRON_SECRET>'),
+    timeout_milliseconds := 55000
+  );
+  $$
+);
+
 -- Check: SELECT jobname, schedule, active FROM cron.job;
 -- Last calls: SELECT * FROM net._http_response ORDER BY created DESC LIMIT 10;
 -- Remove:    SELECT cron.unschedule('gold-rate-alerts');

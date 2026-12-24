@@ -5,6 +5,8 @@ import { getLatestGoldRates } from '@/lib/whatsapp/external-gold-rates'
 import { ALERT_RATE_SLOTS, isRateQuestion, languageFromScript, rateKey } from '@/lib/gold-alerts/plan'
 import { handleWebsiteEnquiryFromInbound } from '@/lib/whatsapp/website-enquiry'
 import { maybeAskMarketingOptIn, maybeOfferGoldAlerts } from '@/lib/marketing/whatsapp-consent'
+import { setMarketingConsent } from '@/lib/marketing/consent'
+import { dayMonthToDate, parseDayMonth } from '@/lib/occasions/dates'
 
 type PreferredLanguage = 'en' | 'hi' | 'gu'
 type ConversationState =
@@ -15,6 +17,8 @@ type ConversationState =
   | 'GOLD_RATE'
   | 'AWAITING_BIRTHDAY_CONSENT'
   | 'AWAITING_BIRTHDAY'
+  | 'AWAITING_ANNIVERSARY_CONSENT'
+  | 'AWAITING_ANNIVERSARY'
   | 'HUMAN_HANDOFF'
   | 'FLOW_COMPLETED'
 const BROWSE_JEWELLERY_URL = 'https://pradeepjewellers.in/jewellery'
@@ -37,6 +41,7 @@ const POST_BROWSE_BUTTON_IDS = ['POST_BROWSE_EXPLORE_MORE', 'POST_BROWSE_TALK_TO
 const POST_CUSTOM_BUTTON_IDS = ['POST_CUSTOM_ADD_MORE_DETAILS', 'POST_CUSTOM_MAIN_MENU'] as const
 const POST_GOLD_RATE_BUTTON_IDS = ['POST_GOLD_BROWSE_JEWELLERY', 'POST_GOLD_TALK_TO_EXECUTIVE', 'POST_GOLD_MAIN_MENU'] as const
 const BIRTHDAY_CONSENT_BUTTON_IDS = ['BIRTHDAY_YES', 'BIRTHDAY_MAYBE_LATER', 'BIRTHDAY_NO_THANKS'] as const
+const ANNIVERSARY_CONSENT_BUTTON_IDS = ['ANNIVERSARY_YES', 'ANNIVERSARY_SKIP'] as const
 const EXECUTIVE_WAIT_BUTTON_IDS = ['EXECUTIVE_WAIT_VIEW_COLLECTION'] as const
 type BirthdayPromptStatus = 'not_asked' | 'accepted' | 'maybe_later' | 'declined' | 'completed'
 
@@ -316,7 +321,7 @@ function birthdayConsentCopy(language: PreferredLanguage) {
     case 'hi':
       return {
         body:
-          'इस बीच, क्या आप अपना birthday हमारे साथ share करना चाहेंगे? 🎁\n\nहम इसका उपयोग birthday wishes, exclusive offers और personalised jewellery suggestions भेजने के लिए करेंगे.',
+          '🎁 अपनी birthdate हमारे साथ share करें और अपने birthday पर पाएं हमारी तरफ़ से कुछ खास — exclusive offers और discounts, सिर्फ़ आपके लिए!\n\nShare करने पर आप WhatsApp पर हमसे birthday offers पाने के लिए सहमत होते हैं. कभी भी STOP लिखकर बंद कर सकते हैं.',
         buttons: [
           { id: 'BIRTHDAY_YES', title: 'Yes, Share' },
           { id: 'BIRTHDAY_MAYBE_LATER', title: 'Maybe Later' },
@@ -326,7 +331,7 @@ function birthdayConsentCopy(language: PreferredLanguage) {
     case 'gu':
       return {
         body:
-          'આ દરમિયાન, શું તમે તમારો birthday અમારી સાથે share કરવા માંગશો? 🎁\n\nઅમે તેનો ઉપયોગ birthday wishes, exclusive offers અને personalised jewellery suggestions મોકલવા માટે કરીશું.',
+          '🎁 તમારી birthdate અમારી સાથે share કરો અને તમારા birthday પર અમારા તરફથી કંઈક ખાસ મેળવો — exclusive offers અને discounts, ફક્ત તમારા માટે!\n\nShare કરવાથી તમે WhatsApp પર અમારી પાસેથી birthday offers મેળવવા માટે સંમત થાઓ છો. કોઈપણ સમયે STOP લખીને બંધ કરી શકો છો.',
         buttons: [
           { id: 'BIRTHDAY_YES', title: 'Yes, Share' },
           { id: 'BIRTHDAY_MAYBE_LATER', title: 'Maybe Later' },
@@ -336,7 +341,7 @@ function birthdayConsentCopy(language: PreferredLanguage) {
     default:
       return {
         body:
-          'Meanwhile, would you like to share your birthday with us? 🎁\n\nWe’ll use it to send you birthday wishes, exclusive offers and personalised jewellery suggestions.',
+          '🎁 Share your birthdate and get something special from us on your birthday — exclusive offers and discounts, just for you!\n\nBy sharing it, you agree to receive birthday offers from us on WhatsApp. Reply STOP anytime to opt out.',
         buttons: [
           { id: 'BIRTHDAY_YES', title: 'Yes, Share Birthday' },
           { id: 'BIRTHDAY_MAYBE_LATER', title: 'Maybe Later' },
@@ -382,11 +387,82 @@ function birthdayTooManyAttemptsCopy(language: PreferredLanguage): string {
 function birthdaySavedCopy(language: PreferredLanguage, formattedBirthday: string): string {
   switch (language) {
     case 'hi':
-      return `धन्यवाद! 🎉\n\nआपका birthday ${formattedBirthday} के रूप में save हो गया है.\n\nअब आपको अपने birthday पर special offers और discounts मिलते रहेंगे.`
+      return `धन्यवाद! 🎉\n\nआपका birthday ${formattedBirthday} के रूप में save हो गया है.\n\nअपने खास दिन पर हमारी तरफ़ से एक special surprise का इंतज़ार करें!`
     case 'gu':
-      return `આભાર! 🎉\n\nતમારો birthday ${formattedBirthday} તરીકે save થઈ ગયો છે.\n\nહવે તમને તમારા birthday પર special offers અને discounts મળતા રહેશે.`
+      return `આભાર! 🎉\n\nતમારો birthday ${formattedBirthday} તરીકે save થઈ ગયો છે.\n\nતમારા ખાસ દિવસે અમારા તરફથી એક special surprise ની રાહ જુઓ!`
     default:
-      return `Thank you! 🎉\n\nYour birthday has been saved as ${formattedBirthday}.\n\nYou will now receive special offers and discounts on your birthday.`
+      return `Thank you! 🎉\n\nYour birthday has been saved as ${formattedBirthday}.\n\nLook out for a special surprise from us on your day!`
+  }
+}
+
+function anniversaryConsentCopy(language: PreferredLanguage) {
+  const buttons = [
+    { id: 'ANNIVERSARY_YES', title: 'Yes, Share Date' },
+    { id: 'ANNIVERSARY_SKIP', title: 'Skip' },
+  ]
+  switch (language) {
+    case 'hi':
+      return {
+        body:
+          '💍 क्या आपकी शादी की सालगिरह भी है? अपनी anniversary की date share करें और उस दिन भी पाएं हमारी तरफ़ से एक special surprise!\n\nShare करने पर आप WhatsApp पर हमसे anniversary offers पाने के लिए सहमत होते हैं. कभी भी STOP लिखकर बंद कर सकते हैं.',
+        buttons,
+      }
+    case 'gu':
+      return {
+        body:
+          '💍 શું તમારી લગ્નની વર્ષગાંઠ પણ છે? તમારી anniversary ની date share કરો અને તે દિવસે પણ અમારા તરફથી એક special surprise મેળવો!\n\nShare કરવાથી તમે WhatsApp પર અમારી પાસેથી anniversary offers મેળવવા માટે સંમત થાઓ છો. કોઈપણ સમયે STOP લખીને બંધ કરી શકો છો.',
+        buttons,
+      }
+    default:
+      return {
+        body:
+          '💍 Celebrating an anniversary too? Share your wedding anniversary date and get a special surprise from us on that day as well!\n\nBy sharing it, you agree to receive anniversary offers from us on WhatsApp. Reply STOP anytime to opt out.',
+        buttons,
+      }
+  }
+}
+
+function anniversaryInputPrompt(language: PreferredLanguage): string {
+  switch (language) {
+    case 'hi':
+      return 'कृपया अपनी शादी की anniversary का दिन और महीना DD/MM format में enter करें.\n\nExample: 21/11'
+    case 'gu':
+      return 'કૃપા કરીને તમારી લગ્નની anniversary નો દિવસ અને મહિનો DD/MM format માં enter કરો.\n\nExample: 21/11'
+    default:
+      return 'Please enter your wedding anniversary day and month in DD/MM format.\n\nExample: 21/11'
+  }
+}
+
+function invalidAnniversaryCopy(language: PreferredLanguage): string {
+  switch (language) {
+    case 'hi':
+      return 'यह date valid नहीं लगती.\n\nकृपया अपनी anniversary का दिन और महीना DD/MM format में enter करें.\n\nExample: 21/11'
+    case 'gu':
+      return 'આ date valid લાગતી નથી.\n\nકૃપા કરીને તમારી anniversary નો દિવસ અને મહિનો DD/MM format માં enter કરો.\n\nExample: 21/11'
+    default:
+      return 'That date doesn’t look valid.\n\nPlease enter your wedding anniversary day and month in DD/MM format.\n\nExample: 21/11'
+  }
+}
+
+function anniversaryTooManyAttemptsCopy(language: PreferredLanguage): string {
+  switch (language) {
+    case 'hi':
+      return 'कोई बात नहीं. आप अपनी anniversary बाद में कभी भी share कर सकते हैं.\n\nहमारा executive जल्द आपकी सहायता करेगा.'
+    case 'gu':
+      return 'કોઈ વાંધો નહીં. તમે તમારી anniversary પછી ક્યારેય share કરી શકો છો.\n\nઅમારો executive જલ્દી તમારી મદદ કરશે.'
+    default:
+      return 'No problem. You can share your anniversary anytime later.\n\nOur executive will assist you shortly.'
+  }
+}
+
+function anniversarySavedCopy(language: PreferredLanguage, formattedDate: string): string {
+  switch (language) {
+    case 'hi':
+      return `धन्यवाद! 💍\n\nआपकी anniversary ${formattedDate} के रूप में save हो गई है.\n\nअपने खास दिन पर हमारी तरफ़ से एक special surprise का इंतज़ार करें!`
+    case 'gu':
+      return `આભાર! 💍\n\nતમારી anniversary ${formattedDate} તરીકે save થઈ ગઈ છે.\n\nતમારા ખાસ દિવસે અમારા તરફથી એક special surprise ની રાહ જુઓ!`
+    default:
+      return `Thank you! 💍\n\nYour anniversary has been saved as ${formattedDate}.\n\nLook out for a special surprise from us on your day!`
   }
 }
 
@@ -516,7 +592,9 @@ function formatGoldRatesMessage(
 async function updateContactState(
   contactId: string,
   accountId: string,
-  updates: Partial<Pick<Phase1ContactRow, 'preferred_language' | 'conversation_state' | 'last_menu_type' | 'last_menu_sent_at' | 'last_processed_inbound_message_id' | 'birth_date' | 'birth_day' | 'birth_month' | 'birth_year' | 'birthday_opt_in' | 'birthday_prompt_status' | 'birthday_source' | 'birthday_captured_at' | 'birthday_invalid_attempts' | 'birthday_prompt_conversation_id'>>,
+  updates: Partial<Pick<Phase1ContactRow, 'preferred_language' | 'conversation_state' | 'last_menu_type' | 'last_menu_sent_at' | 'last_processed_inbound_message_id' | 'birth_date' | 'birth_day' | 'birth_month' | 'birth_year' | 'birthday_opt_in' | 'birthday_prompt_status' | 'birthday_source' | 'birthday_captured_at' | 'birthday_invalid_attempts' | 'birthday_prompt_conversation_id'>> & {
+    anniversary_date?: string
+  },
 ) {
   const { error } = await supabaseAdmin()
     .from('contacts')
@@ -526,6 +604,34 @@ async function updateContactState(
 
   if (error) {
     throw new Error(`Failed to update contact flow state: ${error.message}`)
+  }
+}
+
+/**
+ * Sharing a birthday in the bot also agrees to birthday offers on WhatsApp
+ * (the question says so), so record marketing consent. Birthday wishes are
+ * Marketing messages and are only sent to customers who agreed. Never
+ * fails the customer-facing flow.
+ */
+async function recordBirthdayMarketingConsent(accountId: string, contactId: string) {
+  try {
+    const db = supabaseAdmin()
+    const { data } = await db
+      .from('contacts')
+      .select('marketing_opt_in')
+      .eq('id', contactId)
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (data?.marketing_opt_in) return
+    await setMarketingConsent(db, {
+      accountId,
+      contactId,
+      optIn: true,
+      source: 'birthday_flow',
+      detail: 'Shared their birthday in the WhatsApp bot',
+    })
+  } catch (error) {
+    console.error('[birthday] could not record marketing consent:', error instanceof Error ? error.message : error)
   }
 }
 
@@ -1059,6 +1165,10 @@ function isBirthdayConsentReply(id: string | null): id is (typeof BIRTHDAY_CONSE
   return Boolean(id && BIRTHDAY_CONSENT_BUTTON_IDS.includes(id as (typeof BIRTHDAY_CONSENT_BUTTON_IDS)[number]))
 }
 
+function isAnniversaryConsentReply(id: string | null): id is (typeof ANNIVERSARY_CONSENT_BUTTON_IDS)[number] {
+  return Boolean(id && ANNIVERSARY_CONSENT_BUTTON_IDS.includes(id as (typeof ANNIVERSARY_CONSENT_BUTTON_IDS)[number]))
+}
+
 function isExecutiveWaitReply(id: string | null): id is (typeof EXECUTIVE_WAIT_BUTTON_IDS)[number] {
   return Boolean(id && EXECUTIVE_WAIT_BUTTON_IDS.includes(id as (typeof EXECUTIVE_WAIT_BUTTON_IDS)[number]))
 }
@@ -1328,15 +1438,121 @@ export async function handlePhase1AutoReply(
       birthday_source: 'talk_to_executive_flow',
       birthday_captured_at: new Date().toISOString(),
       birthday_invalid_attempts: 0,
-      conversation_state: 'HUMAN_HANDOFF',
+      // Next: offer to save the wedding anniversary too.
+      conversation_state: 'AWAITING_ANNIVERSARY_CONSENT',
       last_menu_type: null,
     })
+    await recordBirthdayMarketingConsent(args.accountId, args.contactId)
     await engineSendText({
       accountId: args.accountId,
       userId: args.userId,
       conversationId: args.conversationId,
       contactId: args.contactId,
       text: birthdaySavedCopy(language, formattedBirthday),
+    })
+    const anniversary = anniversaryConsentCopy(language)
+    await sendActionButtons({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      bodyText: anniversary.body,
+      buttons: anniversary.buttons,
+    })
+    await markNeedsHumanAttention(args.conversationId, args.accountId)
+    return true
+  }
+
+  if (conversationState === 'AWAITING_ANNIVERSARY_CONSENT' && isAnniversaryConsentReply(args.interactiveReplyId)) {
+    if (args.interactiveReplyId === 'ANNIVERSARY_YES') {
+      await updateContactState(args.contactId, args.accountId, {
+        conversation_state: 'AWAITING_ANNIVERSARY',
+        birthday_invalid_attempts: 0,
+      })
+      await engineSendText({
+        accountId: args.accountId,
+        userId: args.userId,
+        conversationId: args.conversationId,
+        contactId: args.contactId,
+        text: anniversaryInputPrompt(language),
+      })
+      return true
+    }
+
+    const waitCopy = executiveWaitCopy(language)
+    await sendActionButtons({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      bodyText: waitCopy.body,
+      buttons: waitCopy.buttons,
+    })
+    await moveToHumanHandoff({
+      accountId: args.accountId,
+      contactId: args.contactId,
+      conversationId: args.conversationId,
+      birthdayInvalidAttempts: 0,
+    })
+    return true
+  }
+
+  if (conversationState === 'AWAITING_ANNIVERSARY') {
+    const inboundText = args.inboundText?.trim()
+    // Day and month is enough ("21/11"). A full date with the year is also
+    // accepted, and then the app can show how many years.
+    const withYear = inboundText ? parseBirthdayInput(inboundText) : null
+    const dayMonth = !withYear && inboundText ? parseDayMonth(inboundText) : null
+    const savedDate = withYear
+      ? format(withYear, 'yyyy-MM-dd')
+      : dayMonth
+        ? dayMonthToDate(dayMonth)
+        : null
+    if (!savedDate) {
+      const attempts = (contact.birthday_invalid_attempts ?? 0) + 1
+      if (attempts >= 3) {
+        const waitCopy = executiveWaitCopy(language)
+        await sendActionButtons({
+          accountId: args.accountId,
+          userId: args.userId,
+          conversationId: args.conversationId,
+          contactId: args.contactId,
+          bodyText: `${anniversaryTooManyAttemptsCopy(language)}\n\n${waitCopy.body}`,
+          buttons: waitCopy.buttons,
+        })
+        await moveToHumanHandoff({
+          accountId: args.accountId,
+          contactId: args.contactId,
+          conversationId: args.conversationId,
+          birthdayInvalidAttempts: 0,
+        })
+        return true
+      }
+      await updateContactState(args.contactId, args.accountId, { birthday_invalid_attempts: attempts })
+      await engineSendText({
+        accountId: args.accountId,
+        userId: args.userId,
+        conversationId: args.conversationId,
+        contactId: args.contactId,
+        text: invalidAnniversaryCopy(language),
+      })
+      return true
+    }
+
+    await updateContactState(args.contactId, args.accountId, {
+      anniversary_date: savedDate,
+      birthday_invalid_attempts: 0,
+      conversation_state: 'HUMAN_HANDOFF',
+      last_menu_type: null,
+    })
+    // Already agreed through the birthday question; this is a no-op then.
+    await recordBirthdayMarketingConsent(args.accountId, args.contactId)
+    await engineSendText({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      text: anniversarySavedCopy(language, format(withYear ?? new Date(2000, dayMonth!.month - 1, dayMonth!.day), withYear ? 'd MMMM yyyy' : 'd MMMM')),
     })
     await markNeedsHumanAttention(args.conversationId, args.accountId)
     return true

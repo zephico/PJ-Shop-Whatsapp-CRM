@@ -7,7 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
  * in. A contact is eligible for a marketing send when
  * `contacts.marketing_opt_in` is true AND they have received fewer than
  * the account's `marketing_monthly_cap` marketing messages in the last
- * 30 days. Gold rate alerts are logged but excluded from the cap.
+ * 30 days. Gold rate alerts and birthday wishes are logged but excluded from the cap.
  */
 
 export const MARKETING_CAP_WINDOW_DAYS = 30
@@ -253,7 +253,7 @@ export async function logMarketingSends(
   rows: Array<{
     accountId: string
     contactId: string
-    kind: 'broadcast' | 'gold_alert'
+    kind: 'broadcast' | 'gold_alert' | 'birthday'
     templateName?: string | null
     whatsappMessageId?: string | null
   }>,
