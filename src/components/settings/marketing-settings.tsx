@@ -586,7 +586,7 @@ function BirthdayWishesCard() {
                   ))}
                 </select>
                 <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">Suggested template to submit to Meta</summary>
+                  <summary className="cursor-pointer">Suggested birthday template to submit to Meta</summary>
                   <div className="mt-2 space-y-1 rounded-lg border border-border bg-muted/50 p-3">
                     <p>
                       Name <code>{SUGGESTED_BIRTHDAY_TEMPLATE.name}</code>, category{" "}
