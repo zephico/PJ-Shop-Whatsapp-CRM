@@ -164,5 +164,33 @@ const r = await one(`SELECT refresh_purchase_summary($1, $2::uuid[]) n`, [accA, 
 check('B cannot recompute A totals through the function (RLS applies)', r.n === 0, `n=${r.n}`)
 await db.exec(`RESET ROLE`)
 
+// ---- contact source (045) ---------------------------------------
+await db.exec(`RESET ROLE`)
+await q(`UPDATE contacts SET source='instagram' WHERE id=$1`, [c1])
+await q(`UPDATE contacts SET source='walk_in' WHERE id=$1`, [c2])
+await db.exec(`SET ROLE authenticated`)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uA])
+const tagSrc = await one(`INSERT INTO tags(user_id, account_id, name, color) VALUES ($1,$2,'src-test','#000') RETURNING id`, [uA, accA])
+await q(`INSERT INTO contact_tags(contact_id, tag_id) VALUES ($1,$2),($3,$2),($4,$2)`, [c1, tagSrc.id, c2, c3])
+const bySrc = async (src) => (await q(`SELECT (contact).id id FROM filter_contacts_by_tags($1::uuid[], NULL, 25, 0, $2)`, [[tagSrc.id], src])).map((r) => r.id)
+check('source filter: instagram → c1 only', JSON.stringify(await bySrc('instagram')) === JSON.stringify([c1]))
+check('source filter: walk_in → c2 only', JSON.stringify(await bySrc('walk_in')) === JSON.stringify([c2]))
+check('source filter: __unknown → c3 (no source)', JSON.stringify(await bySrc('__unknown')) === JSON.stringify([c3]))
+check('source filter: none → all tagged contacts', (await bySrc(null)).length === 3)
+
+await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'DIWALI25','newspaper_hoarding','Diwali ad')`, [accA])
+check('admin can create a source link', (await q(`SELECT 1 FROM source_links`)).length === 1)
+threw = false; try { await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'DIWALI25','google','dup')`, [accA]) } catch { threw = true }
+check('same code twice in one account rejected', threw)
+threw = false; try { await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'bad code!','google','x')`, [accA]) } catch { threw = true }
+check('invalid code format rejected', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uAgent])
+threw = false; try { await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'AGENT1','google','x')`, [accA]) } catch { threw = true }
+check('agent cannot create source links (admin only)', threw)
+check('agent can read source links', (await q(`SELECT 1 FROM source_links`)).length === 1)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
+check('owner B cannot read A source links', (await q(`SELECT 1 FROM source_links`)).length === 0)
+await db.exec(`RESET ROLE`)
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)
