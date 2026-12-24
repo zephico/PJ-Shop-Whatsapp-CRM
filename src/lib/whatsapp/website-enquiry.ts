@@ -4,6 +4,7 @@ import {
   engineSendText,
 } from '@/lib/flows/meta-send'
 import { supabaseAdmin } from '@/lib/supabase/admin'
+import { detectAppEnquiry } from '@/lib/whatsapp/app-enquiry'
 import type { ParsedCustomerAcquisition } from '@/lib/whatsapp/customer-acquisition'
 
 export type WebsiteEnquiryId =
@@ -168,6 +169,9 @@ export function detectWebsiteEnquiryIntent(
 ): WebsiteEnquiryDefinition | null {
   const inbound = text?.trim()
   if (!inbound) return null
+  // A product enquiry from the app is not a website button, even when the
+  // product name contains words like "gold diamond ring".
+  if (detectAppEnquiry(inbound)) return null
   const normalized = normalizeInboundText(inbound)
   return WEBSITE_ENQUIRIES.find((entry) => entry.matches(normalized)) ?? null
 }

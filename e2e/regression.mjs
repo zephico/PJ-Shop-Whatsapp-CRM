@@ -27,7 +27,9 @@ check('Get Custom Made → asks jewellery category', await bot(/jewellery catego
 await as('9197713' + RUN, 'Regress EXEC')
 await say('hi'); await bot(/preferred language/i); await tap('English'); await bot(/choose one of the options/i)
 await tap('Talk to Executive')
-check('Talk to Executive → executive will connect', await bot(/executive will connect/i))
+check('Talk to Executive → asks how they heard about us (once)', await bot(/how did you hear about us/i))
+await tap('Visited our store')
+check('Source answer → executive will connect', await bot(/executive will connect/i))
 
 console.log('\nGujarati customer')
 await as('9197712' + RUN, 'Regress GU')

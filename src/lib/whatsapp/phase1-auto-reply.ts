@@ -4,6 +4,13 @@ import { engineSendInteractiveButtons, engineSendInteractiveList, engineSendText
 import { getLatestGoldRates } from '@/lib/whatsapp/external-gold-rates'
 import { ALERT_RATE_SLOTS, isRateQuestion, languageFromScript, rateKey } from '@/lib/gold-alerts/plan'
 import { handleWebsiteEnquiryFromInbound } from '@/lib/whatsapp/website-enquiry'
+import {
+  botSourceFromReplyId,
+  BOT_SOURCE_ROWS,
+  isGenericSource,
+  sourceQuestionCopy,
+} from '@/lib/source-tracking/sources'
+import { markSourcePrompted, recordSelfReportedSource } from '@/lib/source-tracking/self-report'
 import { maybeAskMarketingOptIn, maybeOfferGoldAlerts } from '@/lib/marketing/whatsapp-consent'
 
 type PreferredLanguage = 'en' | 'hi' | 'gu'
@@ -70,6 +77,8 @@ interface Phase1ContactRow {
   birthday_captured_at: string | null
   birthday_invalid_attempts: number | null
   birthday_prompt_conversation_id: string | null
+  source: string | null
+  source_prompted_at: string | null
 }
 
 interface HandlePhase1AutoReplyArgs {
@@ -596,8 +605,31 @@ async function sendExecutiveFollowup(args: {
   conversationId: string
   contact: Phase1ContactRow
   language: PreferredLanguage
+  /** True right after the customer answered the source question. */
+  skipSourceQuestion?: boolean
 }) {
   await markNeedsHumanAttention(args.conversationId, args.accountId)
+
+  // Ask "How did you hear about us?" once, when we do not know yet. The
+  // answer (SOURCE_* reply) saves it and then carries on from here.
+  if (!args.skipSourceQuestion && isGenericSource(args.contact.source) && !args.contact.source_prompted_at) {
+    const q = sourceQuestionCopy(args.language)
+    await engineSendInteractiveList({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contact.id,
+      bodyText: q.body,
+      buttonLabel: q.button,
+      sections: [
+        {
+          rows: BOT_SOURCE_ROWS.map((r) => ({ id: r.id, title: r.title[args.language] })),
+        },
+      ],
+    })
+    await markSourcePrompted(args.contact.id, args.accountId)
+    return
+  }
 
   const hasBirthday =
     Boolean(args.contact.birth_date) &&
@@ -845,7 +877,7 @@ async function sendReturningUserWelcomeAndMenu(args: {
 async function getContactRow(contactId: string, accountId: string): Promise<Phase1ContactRow | null> {
   const { data, error } = await supabaseAdmin()
     .from('contacts')
-    .select('id, account_id, name, preferred_language, conversation_state, last_menu_type, last_menu_sent_at, last_processed_inbound_message_id, birth_date, birth_day, birth_month, birth_year, birthday_opt_in, birthday_prompt_status, birthday_source, birthday_captured_at, birthday_invalid_attempts, birthday_prompt_conversation_id')
+    .select('id, account_id, name, preferred_language, conversation_state, last_menu_type, last_menu_sent_at, last_processed_inbound_message_id, birth_date, birth_day, birth_month, birth_year, birthday_opt_in, birthday_prompt_status, birthday_source, birthday_captured_at, birthday_invalid_attempts, birthday_prompt_conversation_id, source, source_prompted_at')
     .eq('id', contactId)
     .eq('account_id', accountId)
     .maybeSingle()
@@ -1207,6 +1239,31 @@ export async function handlePhase1AutoReply(
         last_menu_type: null,
       },
       force: true,
+    })
+    return true
+  }
+
+  const sourceChoice = botSourceFromReplyId(args.interactiveReplyId)
+  if (sourceChoice) {
+    await recordSelfReportedSource({
+      contactId: args.contactId,
+      accountId: args.accountId,
+      choice: sourceChoice,
+    })
+    await engineSendText({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      text: sourceQuestionCopy(language).thanks,
+    })
+    await sendExecutiveFollowup({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contact,
+      language,
+      skipSourceQuestion: true,
     })
     return true
   }
