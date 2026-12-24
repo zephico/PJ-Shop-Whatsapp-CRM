@@ -38,6 +38,8 @@ if (missing.length > 0) {
 const OPTIONAL_VARS = [
   'CRON_SECRET',
   'AUTOMATION_CRON_SECRET',
+  // Image-header templates: Meta Resumable Upload is app-scoped.
+  'META_APP_ID',
   // Web push (mobile notifications). Feature stays off when unset.
   'NEXT_PUBLIC_VAPID_PUBLIC_KEY',
   'VAPID_PRIVATE_KEY',
