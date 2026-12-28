@@ -777,14 +777,16 @@ export function MessageThread({
     async (agentId: string | null) => {
       if (!conversation) return;
 
-      const supabase = createClient();
-      const { error } = await supabase
-        .from("conversations")
-        .update({ assigned_agent_id: agentId })
-        .eq("id", conversation.id);
+      // Saved on the server so the new assignee also gets a push
+      // notification (only they do, not the rest of the team).
+      const res = await fetch(`/api/conversations/${conversation.id}/assign`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent_id: agentId }),
+      }).catch(() => null);
 
-      if (error) {
-        console.error("Failed to update assignment:", error);
+      if (!res || !res.ok) {
+        console.error("Failed to update assignment:", res?.status);
         toast.error("Failed to update assignment");
         return;
       }

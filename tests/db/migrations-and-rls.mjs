@@ -194,5 +194,37 @@ for (const st of ['AWAITING_ANNIVERSARY_CONSENT', 'AWAITING_ANNIVERSARY', 'AWAIT
 threw = false; try { await q(`UPDATE contacts SET conversation_state = 'NOT_A_STATE' WHERE id = $1`, [c1]) } catch { threw = true }
 check('unknown conversation states are rejected', threw)
 
+console.log('\nrefresh_audience_tags (automatic New / Interested tags)')
+const chat = async (acc, user, contact, daysAgo) => {
+  const cv = (await one(`INSERT INTO conversations(user_id, account_id, contact_id) VALUES ($1,$2,$3) RETURNING id`, [user, acc, contact])).id
+  for (const d of daysAgo) {
+    await q(`INSERT INTO messages(conversation_id, sender_type, content_type, content_text, created_at)
+             VALUES ($1,'customer','text','hi', NOW() - make_interval(days => $2, hours => 1))`, [cv, d])
+  }
+  // An agent reply is never counted as the customer messaging us.
+  await q(`INSERT INTO messages(conversation_id, sender_type, content_type, content_text) VALUES ($1,'agent','text','reply')`, [cv])
+}
+const cNew = await mk(accA, uA, '919800000005')
+await chat(accA, uA, cNew, [0, 0, 0])    // several messages, one day  -> New
+await chat(accA, uA, c2, [10, 0])        // two different days          -> Interested
+await chat(accA, uA, c3, [20, 1])        // two days but has bought     -> neither
+await q(`INSERT INTO purchases(account_id, contact_id, invoice_number, purchase_date, amount) VALUES ($1,$2,'T-1',CURRENT_DATE,100)`, [accA, c3])
+const tagsOf = async (c) => (await q(
+  `SELECT t.name FROM contact_tags ct JOIN tags t ON t.id = ct.tag_id
+   WHERE ct.contact_id = $1 AND t.name IN ('New customer','Interested but not purchased') ORDER BY t.name`, [c])).map((r) => r.name)
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('one day of messages, no purchase → New customer', JSON.stringify(await tagsOf(cNew)) === JSON.stringify(['New customer']))
+check('messages on two days, no purchase → Interested', JSON.stringify(await tagsOf(c2)) === JSON.stringify(['Interested but not purchased']))
+check('a customer who bought gets neither tag', (await tagsOf(c3)).length === 0)
+check('contacts with no messages get neither tag', (await tagsOf(await mk(accA, uA, '919800000004'))).length === 0)
+await q(`UPDATE messages SET created_at = created_at - interval '40 days' WHERE conversation_id IN (SELECT id FROM conversations WHERE contact_id = $1)`, [cNew])
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('a single-day chat older than 30 days drops out of New', (await tagsOf(cNew)).length === 0)
+await q(`INSERT INTO purchases(account_id, contact_id, invoice_number, purchase_date, amount) VALUES ($1,$2,'T-2',CURRENT_DATE,100)`, [accA, c2])
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('buying removes the Interested tag', (await tagsOf(c2)).length === 0)
+check('other accounts are not touched', (await q(`SELECT 1 FROM tags WHERE account_id = $1 AND name = 'New customer'`, [accB])).length === 0)
+await db.exec(`RESET ROLE`)
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)
