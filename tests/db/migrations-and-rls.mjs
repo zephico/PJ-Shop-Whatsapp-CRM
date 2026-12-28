@@ -192,5 +192,67 @@ await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
 check('owner B cannot read A source links', (await q(`SELECT 1 FROM source_links`)).length === 0)
 await db.exec(`RESET ROLE`)
 
+console.log('\nbirthday wishes')
+await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2027)`, [accA, c1])
+threw = false; try { await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2027)`, [accA, c1]) } catch { threw = true }
+check('a customer cannot be wished twice in the same year', threw)
+await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2028)`, [accA, c1])
+check('but can be wished again next year', true)
+threw = false; try { await q(`INSERT INTO marketing_message_log(account_id, contact_id, kind) VALUES ($1,$2,'birthday')`, [accA, c1]) } catch { threw = true }
+check('marketing log accepts the birthday kind', !threw)
+threw = false; try { await q(`INSERT INTO birthday_wish_settings(account_id, send_hour_ist) VALUES ($1, 3)`, [accA]) } catch { threw = true }
+check('send hour outside 6-21 is rejected', threw)
+await db.exec(`SET ROLE authenticated`)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uAgent])
+threw = false; try { await q(`INSERT INTO birthday_wish_settings(account_id, enabled) VALUES ($1, true)`, [accA]) } catch { threw = true }
+check('agent cannot change birthday settings (admin only)', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uA])
+await q(`INSERT INTO birthday_wish_settings(account_id, enabled, template_name) VALUES ($1, true, 'birthday_wish')`, [accA])
+check('owner can change birthday settings', true)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
+check('owner B cannot read A birthday settings', (await q(`SELECT 1 FROM birthday_wish_settings`)).length === 0)
+check('owner B cannot read A birthday history', (await q(`SELECT 1 FROM birthday_wish_sent`)).length === 0)
+await db.exec(`RESET ROLE`)
+
+console.log('\nconversation states (anniversary question)')
+for (const st of ['AWAITING_ANNIVERSARY_CONSENT', 'AWAITING_ANNIVERSARY', 'AWAITING_BIRTHDAY', 'HUMAN_HANDOFF']) {
+  threw = false; try { await q(`UPDATE contacts SET conversation_state = $2 WHERE id = $1`, [c1, st]) } catch { threw = true }
+  check(`contacts accept the ${st} state`, !threw)
+}
+threw = false; try { await q(`UPDATE contacts SET conversation_state = 'NOT_A_STATE' WHERE id = $1`, [c1]) } catch { threw = true }
+check('unknown conversation states are rejected', threw)
+
+console.log('\nrefresh_audience_tags (automatic New / Interested tags)')
+const chat = async (acc, user, contact, daysAgo) => {
+  const cv = (await one(`INSERT INTO conversations(user_id, account_id, contact_id) VALUES ($1,$2,$3) RETURNING id`, [user, acc, contact])).id
+  for (const d of daysAgo) {
+    await q(`INSERT INTO messages(conversation_id, sender_type, content_type, content_text, created_at)
+             VALUES ($1,'customer','text','hi', NOW() - make_interval(days => $2, hours => 1))`, [cv, d])
+  }
+  // An agent reply is never counted as the customer messaging us.
+  await q(`INSERT INTO messages(conversation_id, sender_type, content_type, content_text) VALUES ($1,'agent','text','reply')`, [cv])
+}
+const cNew = await mk(accA, uA, '919800000005')
+await chat(accA, uA, cNew, [0, 0, 0])    // several messages, one day  -> New
+await chat(accA, uA, c2, [10, 0])        // two different days          -> Interested
+await chat(accA, uA, c3, [20, 1])        // two days but has bought     -> neither
+await q(`INSERT INTO purchases(account_id, contact_id, invoice_number, purchase_date, amount) VALUES ($1,$2,'T-1',CURRENT_DATE,100)`, [accA, c3])
+const tagsOf = async (c) => (await q(
+  `SELECT t.name FROM contact_tags ct JOIN tags t ON t.id = ct.tag_id
+   WHERE ct.contact_id = $1 AND t.name IN ('New customer','Interested but not purchased') ORDER BY t.name`, [c])).map((r) => r.name)
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('one day of messages, no purchase → New customer', JSON.stringify(await tagsOf(cNew)) === JSON.stringify(['New customer']))
+check('messages on two days, no purchase → Interested', JSON.stringify(await tagsOf(c2)) === JSON.stringify(['Interested but not purchased']))
+check('a customer who bought gets neither tag', (await tagsOf(c3)).length === 0)
+check('contacts with no messages get neither tag', (await tagsOf(await mk(accA, uA, '919800000004'))).length === 0)
+await q(`UPDATE messages SET created_at = created_at - interval '40 days' WHERE conversation_id IN (SELECT id FROM conversations WHERE contact_id = $1)`, [cNew])
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('a single-day chat older than 30 days drops out of New', (await tagsOf(cNew)).length === 0)
+await q(`INSERT INTO purchases(account_id, contact_id, invoice_number, purchase_date, amount) VALUES ($1,$2,'T-2',CURRENT_DATE,100)`, [accA, c2])
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('buying removes the Interested tag', (await tagsOf(c2)).length === 0)
+check('other accounts are not touched', (await q(`SELECT 1 FROM tags WHERE account_id = $1 AND name = 'New customer'`, [accB])).length === 0)
+await db.exec(`RESET ROLE`)
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)
