@@ -17,6 +17,19 @@ SELECT cron.schedule(
   $$
 );
 
+-- Follow-up reminders and automatic follow-ups — every 5 minutes.
+SELECT cron.schedule(
+  'follow-ups',
+  '*/5 * * * *',
+  $$
+  SELECT net.http_get(
+    url := 'http://host.docker.internal:3000/api/follow-ups/cron',
+    headers := jsonb_build_object('x-cron-secret', 'local-cron-secret'),
+    timeout_milliseconds := 55000
+  );
+  $$
+);
+
 -- Automation "wait" steps — every 5 minutes. The automations route
 -- reads AUTOMATION_CRON_SECRET; set it to the same value as CRON_SECRET.
 SELECT cron.schedule(
@@ -29,6 +42,30 @@ SELECT cron.schedule(
     timeout_milliseconds := 55000
   );
   $$
+);
+
+-- Birthday wishes — every 15 minutes here so local tests can send soon after
+-- changing the time. Production runs at 10:00 and 10:30 AM IST
+-- (scripts/schedule-cron.sql).
+SELECT cron.schedule(
+  'birthday-wishes',
+  '*/15 * * * *',
+  $$
+  SELECT net.http_get(
+    url := 'http://host.docker.internal:3000/api/birthday-wishes/cron',
+    headers := jsonb_build_object('x-cron-secret', 'local-cron-secret'),
+    timeout_milliseconds := 55000
+  );
+  $$
+);
+
+-- Audience tags — "New customer" and "Interested but not purchased" are set
+-- automatically from chat history and purchases (migration 042). Runs at
+-- 5 minutes past every hour; it is plain SQL, so it needs no app URL or secret.
+SELECT cron.schedule(
+  'audience-tags',
+  '5 * * * *',
+  $$ SELECT public.refresh_audience_tags(); $$
 );
 
 -- Check: SELECT jobname, schedule, active FROM cron.job;

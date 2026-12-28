@@ -164,5 +164,123 @@ const r = await one(`SELECT refresh_purchase_summary($1, $2::uuid[]) n`, [accA, 
 check('B cannot recompute A totals through the function (RLS applies)', r.n === 0, `n=${r.n}`)
 await db.exec(`RESET ROLE`)
 
+console.log('\nfollow-ups')
+await db.exec(`RESET ROLE`)
+const fuIns = `INSERT INTO follow_ups(account_id, contact_id, assigned_to, due_at, source) VALUES ($1,$2,$3,now(),$4) RETURNING id`
+const fu1 = (await one(fuIns, [accA, c1, uAgent, 'manual'])).id
+await db.exec(`SET ROLE authenticated`)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uAgent])
+check('agent can read follow-ups of the account', (await q(`SELECT 1 FROM follow_ups`)).length === 1)
+await q(`UPDATE follow_ups SET status='done' WHERE id=$1`, [fu1])
+check('agent can complete a follow-up', (await one(`SELECT status s FROM follow_ups WHERE id=$1`, [fu1])).s === 'done')
+check('agent can add a follow-up', (await q(`INSERT INTO follow_ups(account_id, contact_id, due_at) VALUES ($1,$2,now()) RETURNING id`, [accA, c2])).length === 1)
+threw = false; try { await q(`INSERT INTO follow_up_settings(account_id, auto_interested_enabled) VALUES ($1, true)`, [accA]) } catch { threw = true }
+check('agent cannot change follow-up settings (admin only)', threw)
+threw = false; try { await q(`INSERT INTO follow_ups(account_id, contact_id, due_at, status) VALUES ($1,$2,now(),'snoozed')`, [accA, c1]) } catch { threw = true }
+check('unknown follow-up status rejected', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uA])
+await q(`INSERT INTO follow_up_settings(account_id, auto_interested_enabled, auto_due_hours) VALUES ($1, true, 12)`, [accA])
+check('owner can switch the automatic rule on', (await one(`SELECT auto_interested_enabled e FROM follow_up_settings`)).e === true)
+threw = false; try { await q(`UPDATE follow_up_settings SET auto_due_hours = 0 WHERE account_id=$1`, [accA]) } catch { threw = true }
+check('auto due hours below 1 rejected', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
+check('owner B cannot see A follow-ups', (await q(`SELECT 1 FROM follow_ups`)).length === 0)
+check('owner B cannot see A follow-up settings', (await q(`SELECT 1 FROM follow_up_settings`)).length === 0)
+threw = false; try { await q(`INSERT INTO follow_ups(account_id, contact_id, due_at) VALUES ($1,$2,now())`, [accA, c1]) } catch { threw = true }
+check('B cannot add a follow-up to A', threw)
+await db.exec(`RESET ROLE`)
+await q(`INSERT INTO follow_ups(account_id, contact_id, due_at, source) VALUES ($1,$2,now(),'auto_interested')`, [accA, c3])
+threw = false; try { await q(`INSERT INTO follow_ups(account_id, contact_id, due_at, source) VALUES ($1,$2,now(),'auto_interested')`, [accA, c3]) } catch { threw = true }
+check('automatic follow-up is created once per customer', threw)
+// ---- contact source (045) ---------------------------------------
+await db.exec(`RESET ROLE`)
+await q(`UPDATE contacts SET source='instagram' WHERE id=$1`, [c1])
+await q(`UPDATE contacts SET source='walk_in' WHERE id=$1`, [c2])
+await db.exec(`SET ROLE authenticated`)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uA])
+const tagSrc = await one(`INSERT INTO tags(user_id, account_id, name, color) VALUES ($1,$2,'src-test','#000') RETURNING id`, [uA, accA])
+await q(`INSERT INTO contact_tags(contact_id, tag_id) VALUES ($1,$2),($3,$2),($4,$2)`, [c1, tagSrc.id, c2, c3])
+const bySrc = async (src) => (await q(`SELECT (contact).id id FROM filter_contacts_by_tags($1::uuid[], NULL, 25, 0, $2)`, [[tagSrc.id], src])).map((r) => r.id)
+check('source filter: instagram → c1 only', JSON.stringify(await bySrc('instagram')) === JSON.stringify([c1]))
+check('source filter: walk_in → c2 only', JSON.stringify(await bySrc('walk_in')) === JSON.stringify([c2]))
+check('source filter: __unknown → c3 (no source)', JSON.stringify(await bySrc('__unknown')) === JSON.stringify([c3]))
+check('source filter: none → all tagged contacts', (await bySrc(null)).length === 3)
+
+await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'DIWALI25','newspaper_hoarding','Diwali ad')`, [accA])
+check('admin can create a source link', (await q(`SELECT 1 FROM source_links`)).length === 1)
+threw = false; try { await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'DIWALI25','google','dup')`, [accA]) } catch { threw = true }
+check('same code twice in one account rejected', threw)
+threw = false; try { await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'bad code!','google','x')`, [accA]) } catch { threw = true }
+check('invalid code format rejected', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uAgent])
+threw = false; try { await q(`INSERT INTO source_links(account_id, code, source, label) VALUES ($1,'AGENT1','google','x')`, [accA]) } catch { threw = true }
+check('agent cannot create source links (admin only)', threw)
+check('agent can read source links', (await q(`SELECT 1 FROM source_links`)).length === 1)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
+check('owner B cannot read A source links', (await q(`SELECT 1 FROM source_links`)).length === 0)
+await db.exec(`RESET ROLE`)
+
+console.log('\nbirthday wishes')
+await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2027)`, [accA, c1])
+threw = false; try { await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2027)`, [accA, c1]) } catch { threw = true }
+check('a customer cannot be wished twice in the same year', threw)
+await q(`INSERT INTO birthday_wish_sent(account_id, contact_id, wish_year) VALUES ($1,$2,2028)`, [accA, c1])
+check('but can be wished again next year', true)
+threw = false; try { await q(`INSERT INTO marketing_message_log(account_id, contact_id, kind) VALUES ($1,$2,'birthday')`, [accA, c1]) } catch { threw = true }
+check('marketing log accepts the birthday kind', !threw)
+threw = false; try { await q(`INSERT INTO birthday_wish_settings(account_id, send_hour_ist) VALUES ($1, 3)`, [accA]) } catch { threw = true }
+check('send hour outside 6-21 is rejected', threw)
+await db.exec(`SET ROLE authenticated`)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uAgent])
+threw = false; try { await q(`INSERT INTO birthday_wish_settings(account_id, enabled) VALUES ($1, true)`, [accA]) } catch { threw = true }
+check('agent cannot change birthday settings (admin only)', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uA])
+await q(`INSERT INTO birthday_wish_settings(account_id, enabled, template_name) VALUES ($1, true, 'birthday_wish')`, [accA])
+check('owner can change birthday settings', true)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
+check('owner B cannot read A birthday settings', (await q(`SELECT 1 FROM birthday_wish_settings`)).length === 0)
+check('owner B cannot read A birthday history', (await q(`SELECT 1 FROM birthday_wish_sent`)).length === 0)
+await db.exec(`RESET ROLE`)
+
+console.log('\nconversation states (anniversary question)')
+for (const st of ['AWAITING_ANNIVERSARY_CONSENT', 'AWAITING_ANNIVERSARY', 'AWAITING_BIRTHDAY', 'HUMAN_HANDOFF']) {
+  threw = false; try { await q(`UPDATE contacts SET conversation_state = $2 WHERE id = $1`, [c1, st]) } catch { threw = true }
+  check(`contacts accept the ${st} state`, !threw)
+}
+threw = false; try { await q(`UPDATE contacts SET conversation_state = 'NOT_A_STATE' WHERE id = $1`, [c1]) } catch { threw = true }
+check('unknown conversation states are rejected', threw)
+
+console.log('\nrefresh_audience_tags (automatic New / Interested tags)')
+const chat = async (acc, user, contact, daysAgo) => {
+  const cv = (await one(`INSERT INTO conversations(user_id, account_id, contact_id) VALUES ($1,$2,$3) RETURNING id`, [user, acc, contact])).id
+  for (const d of daysAgo) {
+    await q(`INSERT INTO messages(conversation_id, sender_type, content_type, content_text, created_at)
+             VALUES ($1,'customer','text','hi', NOW() - make_interval(days => $2, hours => 1))`, [cv, d])
+  }
+  // An agent reply is never counted as the customer messaging us.
+  await q(`INSERT INTO messages(conversation_id, sender_type, content_type, content_text) VALUES ($1,'agent','text','reply')`, [cv])
+}
+const cNew = await mk(accA, uA, '919800000005')
+await chat(accA, uA, cNew, [0, 0, 0])    // several messages, one day  -> New
+await chat(accA, uA, c2, [10, 0])        // two different days          -> Interested
+await chat(accA, uA, c3, [20, 1])        // two days but has bought     -> neither
+await q(`INSERT INTO purchases(account_id, contact_id, invoice_number, purchase_date, amount) VALUES ($1,$2,'T-1',CURRENT_DATE,100)`, [accA, c3])
+const tagsOf = async (c) => (await q(
+  `SELECT t.name FROM contact_tags ct JOIN tags t ON t.id = ct.tag_id
+   WHERE ct.contact_id = $1 AND t.name IN ('New customer','Interested but not purchased') ORDER BY t.name`, [c])).map((r) => r.name)
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('one day of messages, no purchase → New customer', JSON.stringify(await tagsOf(cNew)) === JSON.stringify(['New customer']))
+check('messages on two days, no purchase → Interested', JSON.stringify(await tagsOf(c2)) === JSON.stringify(['Interested but not purchased']))
+check('a customer who bought gets neither tag', (await tagsOf(c3)).length === 0)
+check('contacts with no messages get neither tag', (await tagsOf(await mk(accA, uA, '919800000004'))).length === 0)
+await q(`UPDATE messages SET created_at = created_at - interval '40 days' WHERE conversation_id IN (SELECT id FROM conversations WHERE contact_id = $1)`, [cNew])
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('a single-day chat older than 30 days drops out of New', (await tagsOf(cNew)).length === 0)
+await q(`INSERT INTO purchases(account_id, contact_id, invoice_number, purchase_date, amount) VALUES ($1,$2,'T-2',CURRENT_DATE,100)`, [accA, c2])
+await q(`SELECT refresh_audience_tags($1)`, [accA])
+check('buying removes the Interested tag', (await tagsOf(c2)).length === 0)
+check('other accounts are not touched', (await q(`SELECT 1 FROM tags WHERE account_id = $1 AND name = 'New customer'`, [accB])).length === 0)
+await db.exec(`RESET ROLE`)
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)
