@@ -1,4 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { appEnquiryAcquisition, detectAppEnquiry } from '@/lib/whatsapp/app-enquiry'
+import {
+  extractRefCode,
+  isGenericSource,
+  mediumForSource,
+  resolveRefCode,
+  type RefLink,
+} from '@/lib/source-tracking/sources'
 import {
   detectWebsiteEnquiryIntent,
   getWebsiteEnquiryAcquisition,
@@ -125,6 +133,8 @@ export function parseCustomerAcquisitionFromInbound(args: {
   inboundText: string | null | undefined
   referral?: WhatsAppMessageReferral | null
   isFirstInboundMessage: boolean
+  /** The account's own reference codes (built-in ones are always known). */
+  refLinks?: RefLink[]
 }): ParsedCustomerAcquisition | null {
   if (args.referral) {
     const medium = mapReferralSourceType(args.referral.source_type)
@@ -155,6 +165,24 @@ export function parseCustomerAcquisitionFromInbound(args: {
       }
     }
     return null
+  }
+
+  // The app's own enquiry message goes first: a product name such as
+  // "Gold Diamond Ring" would otherwise look like a website button.
+  const appEnquiry = detectAppEnquiry(inboundText)
+  if (appEnquiry) return appEnquiryAcquisition(appEnquiry)
+
+  // "(ref:IG)" from a link or QR code with a pre-filled message.
+  const refCode = extractRefCode(inboundText)
+  const refLink = refCode ? resolveRefCode(refCode, args.refLinks) : null
+  if (refLink) {
+    return {
+      source: refLink.source,
+      medium: mediumForSource(refLink.source) as AcquisitionMedium,
+      source_detail: 'ref_link',
+      tracking_code: refLink.code,
+      campaign: refLink.label,
+    }
   }
 
   const websiteEnquiry = detectWebsiteEnquiryIntent(inboundText)
@@ -196,10 +224,21 @@ export async function captureCustomerAcquisitionFromInbound(args: {
   referral?: WhatsAppMessageReferral | null
   isFirstInboundMessage: boolean
 }): Promise<{ inserted: boolean; acquisitionId?: string }> {
+  // Load the account's own reference codes, only when the text carries one.
+  let refLinks: RefLink[] = []
+  if (extractRefCode(args.inboundText)) {
+    const { data } = await args.supabase
+      .from('source_links')
+      .select('code, source, label')
+      .eq('account_id', args.accountId)
+    refLinks = (data ?? []) as RefLink[]
+  }
+
   const parsed = parseCustomerAcquisitionFromInbound({
     inboundText: args.inboundText,
     referral: args.referral,
     isFirstInboundMessage: args.isFirstInboundMessage,
+    refLinks,
   })
   if (!parsed) return { inserted: false }
 
@@ -259,5 +298,39 @@ export async function captureCustomerAcquisitionFromInbound(args: {
     throw new Error(`Failed to insert customer acquisition: ${insertError.message}`)
   }
 
+  await setContactSourceIfUnset(args.supabase, args.accountId, args.customerId, parsed.source)
+
   return { inserted: true, acquisitionId: inserted.id }
+}
+
+/**
+ * Keep contacts.source (what the Contacts list shows and filters on) in step
+ * with the acquisition touches. It is set once and never overwritten, except
+ * that the generic "whatsapp" (they simply messaged us) is replaced by a
+ * specific source when one turns up later.
+ */
+export async function setContactSourceIfUnset(
+  supabase: SupabaseClient,
+  accountId: string,
+  contactId: string,
+  source: string,
+): Promise<void> {
+  const { data: contact } = await supabase
+    .from('contacts')
+    .select('source')
+    .eq('id', contactId)
+    .eq('account_id', accountId)
+    .maybeSingle()
+  const current = (contact as { source: string | null } | null)?.source ?? null
+  if (!isGenericSource(current)) return
+  if (current === source) return
+
+  const { error } = await supabase
+    .from('contacts')
+    .update({ source })
+    .eq('id', contactId)
+    .eq('account_id', accountId)
+  if (error) {
+    throw new Error(`Failed to set contact source: ${error.message}`)
+  }
 }

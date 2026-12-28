@@ -44,6 +44,30 @@ SELECT cron.schedule(
   $$
 );
 
+-- Birthday wishes — every 15 minutes here so local tests can send soon after
+-- changing the time. Production runs at 10:00 and 10:30 AM IST
+-- (scripts/schedule-cron.sql).
+SELECT cron.schedule(
+  'birthday-wishes',
+  '*/15 * * * *',
+  $$
+  SELECT net.http_get(
+    url := 'http://host.docker.internal:3000/api/birthday-wishes/cron',
+    headers := jsonb_build_object('x-cron-secret', 'local-cron-secret'),
+    timeout_milliseconds := 55000
+  );
+  $$
+);
+
+-- Audience tags — "New customer" and "Interested but not purchased" are set
+-- automatically from chat history and purchases (migration 042). Runs at
+-- 5 minutes past every hour; it is plain SQL, so it needs no app URL or secret.
+SELECT cron.schedule(
+  'audience-tags',
+  '5 * * * *',
+  $$ SELECT public.refresh_audience_tags(); $$
+);
+
 -- Check: SELECT jobname, schedule, active FROM cron.job;
 -- Last calls: SELECT * FROM net._http_response ORDER BY created DESC LIMIT 10;
 -- Remove:    SELECT cron.unschedule('gold-rate-alerts');

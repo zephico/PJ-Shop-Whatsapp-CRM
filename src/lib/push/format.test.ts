@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPushPayload, previewForPush } from './format'
+import { buildAssignmentPayload, buildPushPayload, previewForPush } from './format'
 
 describe('previewForPush', () => {
   it('uses the text for text messages', () => {
@@ -33,5 +33,20 @@ describe('buildPushPayload', () => {
   it('falls back to the phone number, then a generic title', () => {
     expect(buildPushPayload({ ...base, contactName: null, contactPhone: '+91 99999' }).title).toBe('+9199999')
     expect(buildPushPayload({ ...base, contactName: null, contactPhone: null }).title).toBe('New WhatsApp message')
+  })
+})
+
+describe('buildAssignmentPayload', () => {
+  const base = { conversationId: 'c1', contactPhone: '+91 99999 11111' }
+  it('says who assigned which customer', () => {
+    const p = buildAssignmentPayload({ ...base, assignerName: 'Owner', contactName: 'Asha' })
+    expect(p.title).toBe('Chat assigned to you')
+    expect(p.body).toBe('Owner assigned you the chat with Asha')
+    expect(p.url).toBe('/inbox?c=c1')
+    expect(p.tag).toBe('assign-c1')
+  })
+  it('falls back to the phone and a generic assigner', () => {
+    const p = buildAssignmentPayload({ ...base, assignerName: null, contactName: ' ' })
+    expect(p.body).toBe('A teammate assigned you the chat with +919999911111')
   })
 })
