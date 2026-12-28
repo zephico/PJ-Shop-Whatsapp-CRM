@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { SettingsPanelHead } from "./settings-panel-head";
+import { SourceLinksCard } from "./source-links-card";
 import { ALERT_RATE_SLOTS, SUGGESTED_GOLD_ALERT_TEMPLATE } from "@/lib/gold-alerts/plan";
 import { SUGGESTED_BIRTHDAY_TEMPLATE } from "@/lib/birthday-wishes/plan";
 import {
@@ -44,6 +45,7 @@ export function MarketingSettings() {
       <CampaignDesignsCard />
       <ShareRatesLinkCard />
       <BirthdayWishesCard />
+      <SourceLinksCard />
       <PurchaseImportCard />
     </section>
   );

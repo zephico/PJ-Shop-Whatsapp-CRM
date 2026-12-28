@@ -106,6 +106,8 @@ export interface Contact {
   marketing_opt_in_at?: string | null;
   marketing_opt_in_source?: string | null;
   marketing_opt_out_at?: string | null;
+  /** Where the customer came from (migration 045). NULL = unknown. */
+  source?: string | null;
   created_at: string;
   updated_at: string;
 }

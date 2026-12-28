@@ -1,5 +1,7 @@
 'use client';
 
+import { SourceSelect } from '@/components/contacts/source-select';
+import { sourceLabel } from '@/lib/source-tracking/sources';
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
@@ -60,6 +62,7 @@ export function ContactDetailView({
   const [editPhone, setEditPhone] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editCompany, setEditCompany] = useState('');
+  const [editSource, setEditSource] = useState('');
   const [savingDetails, setSavingDetails] = useState(false);
 
   // Tags tab
@@ -99,6 +102,7 @@ export function ContactDetailView({
       setEditPhone(data.phone);
       setEditEmail(data.email ?? '');
       setEditCompany(data.company ?? '');
+      setEditSource(data.source ?? '');
     }
     setLoading(false);
   }, [contactId, supabase]);
@@ -197,6 +201,7 @@ export function ContactDetailView({
         phone: editPhone.trim(),
         email: editEmail.trim() || null,
         company: editCompany.trim() || null,
+        source: editSource || null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', contactId);
@@ -373,6 +378,9 @@ export function ContactDetailView({
                         {contact.email}
                       </span>
                     )}
+                    <span className="flex items-center gap-1">
+                      Source: {sourceLabel(contact.source)}
+                    </span>
                     {contact.company && (
                       <span className="flex items-center gap-1">
                         <Building2 className="size-3" />
@@ -455,6 +463,10 @@ export function ContactDetailView({
                       onChange={(e) => setEditCompany(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-muted-foreground text-xs">Source</Label>
+                    <SourceSelect value={editSource} onChange={setEditSource} />
                   </div>
                   <Button
                     onClick={saveDetails}
