@@ -31,6 +31,15 @@ SELECT cron.schedule(
   $$
 );
 
+-- Audience tags — "New customer" and "Interested but not purchased" are set
+-- automatically from chat history and purchases (migration 042). Runs at
+-- 5 minutes past every hour; it is plain SQL, so it needs no app URL or secret.
+SELECT cron.schedule(
+  'audience-tags',
+  '5 * * * *',
+  $$ SELECT public.refresh_audience_tags(); $$
+);
+
 -- Check: SELECT jobname, schedule, active FROM cron.job;
 -- Last calls: SELECT * FROM net._http_response ORDER BY created DESC LIMIT 10;
 -- Remove:    SELECT cron.unschedule('gold-rate-alerts');
