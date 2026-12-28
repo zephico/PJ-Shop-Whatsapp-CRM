@@ -40,7 +40,7 @@ await sim.waitForTimeout(2500)
 const gm = await menuBtns()
 check(`Gujarati menu shown (${gm.join(' | ')})`, gm.length >= 3)
 await tap(gm.find((t) => /rate|ભાવ/i.test(t)) ?? gm[2])
-check('Gujarati rates reply with all rates and GST note', await bot(/આજના rates.*Silver 925.*GST/s))
+check('Gujarati rates reply with 22K gold, silver 999 and the GST note', await bot(/આજના rates.*22K Gold.*Silver 999.*અંદાજિત.*GST/s))
 check('Gujarati gold alert offer', await bot(/rate updates/i))
 
 console.log('\nAgent replies from the CRM inbox')
