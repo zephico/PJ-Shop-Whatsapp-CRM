@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Coins, Copy, FileUp, Gauge, ImagePlus, Loader2, Megaphone, Send, ShieldCheck, Trash2 } from "lucide-react";
+import { Cake, Coins, Copy, FileUp, Gauge, ImagePlus, Loader2, Megaphone, Send, ShieldCheck, Trash2 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
 import { uploadAccountMedia, MEDIA_MAX_BYTES_BY_KIND } from "@/lib/storage/upload-media";
@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/card";
 import { SettingsPanelHead } from "./settings-panel-head";
 import { ALERT_RATE_SLOTS, SUGGESTED_GOLD_ALERT_TEMPLATE } from "@/lib/gold-alerts/plan";
+import { SUGGESTED_BIRTHDAY_TEMPLATE } from "@/lib/birthday-wishes/plan";
 import {
   parsePurchaseCsv,
   type ParsedPurchaseRow,
@@ -42,6 +43,7 @@ export function MarketingSettings() {
       <GoldAlertsCard />
       <CampaignDesignsCard />
       <ShareRatesLinkCard />
+      <BirthdayWishesCard />
       <PurchaseImportCard />
     </section>
   );
@@ -434,6 +436,202 @@ function GoldAlertsCard() {
                       {new Date(r.created_at).toLocaleString("en-IN")} · {r.kind} · 22K{" "}
                       {r.rate_22k != null ? `₹${Number(r.rate_22k).toLocaleString("en-IN")}` : "—"} ·{" "}
                       {r.sent}/{r.recipients} sent
+                      {r.failed > 0 && `, ${r.failed} failed`}
+                      {r.error && <span className="text-red-500"> · {r.error}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+interface BirthdaySettings {
+  enabled: boolean;
+  template_name: string | null;
+  template_language: string;
+  send_hour_ist: number;
+  send_minute_ist: number;
+}
+
+interface BirthdayRun {
+  id: string;
+  recipients: number;
+  sent: number;
+  failed: number;
+  error: string | null;
+  created_at: string;
+}
+
+/** Automatic birthday wishes: the template, the send time and recent runs. */
+function BirthdayWishesCard() {
+  const supabase = createClient();
+  const { canEditSettings } = useAuth();
+  const [settings, setSettings] = useState<BirthdaySettings | null>(null);
+  const [eligible, setEligible] = useState(0);
+  const [runs, setRuns] = useState<BirthdayRun[]>([]);
+  const [templates, setTemplates] = useState<{ name: string; language: string; status: string | null }[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/birthday-wishes/settings");
+    if (!res.ok) return;
+    const data = await res.json();
+    setSettings({
+      enabled: data.settings.enabled,
+      template_name: data.settings.template_name ?? null,
+      template_language: data.settings.template_language ?? "en",
+      send_hour_ist: data.settings.send_hour_ist ?? 10,
+      send_minute_ist: data.settings.send_minute_ist ?? 0,
+    });
+    setEligible(data.eligible ?? 0);
+    setRuns(data.runs ?? []);
+  }, []);
+
+  useEffect(() => {
+    void load();
+    void (async () => {
+      const { data } = await supabase
+        .from("message_templates")
+        .select("name, language, status, category")
+        .order("name");
+      setTemplates(
+        (data ?? [])
+          .filter((t) => String(t.category ?? "").toLowerCase() === "marketing")
+          .map((t) => ({ name: t.name, language: t.language ?? "en", status: t.status ?? null })),
+      );
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
+
+  function patch(p: Partial<BirthdaySettings>) {
+    setSettings((s) => (s ? { ...s, ...p } : s));
+  }
+
+  async function save() {
+    if (!settings) return;
+    setSaving(true);
+    const res = await fetch("/api/birthday-wishes/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    });
+    const data = await res.json().catch(() => ({}));
+    setSaving(false);
+    if (!res.ok) {
+      toast.error(data.error ?? "Failed to save birthday settings");
+      return;
+    }
+    toast.success("Birthday settings saved");
+    void load();
+  }
+
+  const templateKey = settings?.template_name
+    ? `${settings.template_name}|${settings.template_language}`
+    : "";
+  const disabled = !canEditSettings || !settings;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-foreground">
+          <Cake className="size-4 text-primary" />
+          Birthday wishes
+        </CardTitle>
+        <CardDescription className="text-muted-foreground">
+          Sends the template below on a customer&apos;s birthday at the time you choose. Only
+          customers who agreed to offers are sent one (customers who share their birthday in the bot
+          agree to this).{" "}
+          <span className="font-medium text-foreground">{eligible} customers</span> have a birthday
+          saved and agreed to offers.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {!settings ? (
+          <Loader2 className="size-4 animate-spin text-primary" />
+        ) : (
+          <>
+            <div className="flex items-center gap-3">
+              <Switch
+                checked={settings.enabled}
+                disabled={disabled}
+                onCheckedChange={(checked) => patch({ enabled: checked })}
+              />
+              <span className="text-sm text-foreground">
+                {settings.enabled ? "Birthday wishes are on" : "Birthday wishes are off"}
+              </span>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2 sm:col-span-2">
+                <Label className="text-muted-foreground">Birthday template (Marketing, approved)</Label>
+                <select
+                  className={selectClass}
+                  disabled={disabled}
+                  value={templateKey}
+                  onChange={(e) => {
+                    const [name, language] = e.target.value.split("|");
+                    patch({ template_name: name || null, template_language: language || "en" });
+                  }}
+                >
+                  <option value="">Choose a template…</option>
+                  {templates.map((t) => (
+                    <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>
+                      {t.name} ({t.language}){t.status && t.status.toUpperCase() !== "APPROVED" ? ` — ${t.status}` : ""}
+                    </option>
+                  ))}
+                </select>
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">Suggested birthday template to submit to Meta</summary>
+                  <div className="mt-2 space-y-1 rounded-lg border border-border bg-muted/50 p-3">
+                    <p>
+                      Name <code>{SUGGESTED_BIRTHDAY_TEMPLATE.name}</code>, category{" "}
+                      {SUGGESTED_BIRTHDAY_TEMPLATE.category}. One variable: {"{{1}}"} is the
+                      customer&apos;s first name. No other variables.
+                    </p>
+                    <pre className="whitespace-pre-wrap font-sans text-foreground">
+                      {SUGGESTED_BIRTHDAY_TEMPLATE.body}
+                    </pre>
+                  </div>
+                </details>
+              </div>
+              <div className="grid gap-2">
+                <Label className="text-muted-foreground">Send time (IST)</Label>
+                <Input
+                  type="time"
+                  min="06:00"
+                  max="21:59"
+                  disabled={disabled}
+                  value={`${String(settings.send_hour_ist).padStart(2, "0")}:${String(settings.send_minute_ist).padStart(2, "0")}`}
+                  onChange={(e) => {
+                    const [hour, minute] = e.target.value.split(":").map(Number);
+                    if (Number.isInteger(hour) && Number.isInteger(minute)) {
+                      patch({ send_hour_ist: hour, send_minute_ist: minute });
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            {canEditSettings && (
+              <Button onClick={save} disabled={saving}>
+                {saving ? <Loader2 className="size-4 animate-spin" /> : "Save"}
+              </Button>
+            )}
+
+            {runs.length > 0 && (
+              <div className="border-t border-border pt-4">
+                <p className="mb-2 flex items-center gap-1.5 text-sm font-medium text-foreground">
+                  <Gauge className="size-4 text-primary" /> Recent runs
+                </p>
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {runs.map((r) => (
+                    <li key={r.id}>
+                      {new Date(r.created_at).toLocaleString("en-IN")} · {r.sent}/{r.recipients} sent
                       {r.failed > 0 && `, ${r.failed} failed`}
                       {r.error && <span className="text-red-500"> · {r.error}</span>}
                     </li>
