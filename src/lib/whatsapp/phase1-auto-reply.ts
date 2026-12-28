@@ -2,7 +2,7 @@ import { format, isValid, parse } from 'date-fns'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { engineSendInteractiveButtons, engineSendInteractiveList, engineSendText } from '@/lib/flows/meta-send'
 import { getLatestGoldRates } from '@/lib/whatsapp/external-gold-rates'
-import { ALERT_RATE_SLOTS, isRateQuestion, languageFromScript, rateKey } from '@/lib/gold-alerts/plan'
+import { isRateQuestion, languageFromScript } from '@/lib/gold-alerts/plan'
 import { handleWebsiteEnquiryFromInbound } from '@/lib/whatsapp/website-enquiry'
 import { maybeAskMarketingOptIn, maybeOfferGoldAlerts } from '@/lib/marketing/whatsapp-consent'
 
@@ -490,25 +490,17 @@ function formatGoldRatesMessage(
   const unavailable = language === 'hi' ? 'उपलब्ध नहीं' : language === 'gu' ? 'ઉપલબ્ધ નથી' : 'unavailable'
   const note =
     language === 'hi'
-      ? 'Rates में making charges और GST शामिल नहीं हैं.'
+      ? 'Rates approximate हैं और बदल सकते हैं. Making charges और GST शामिल नहीं हैं.'
       : language === 'gu'
-        ? 'Rates માં making charges અને GST સામેલ નથી.'
-        : 'Rates exclude making charges and GST.'
+        ? 'Rates અંદાજિત છે અને બદલાઈ શકે છે. Making charges અને GST સામેલ નથી.'
+        : 'Rates are approximate and subject to change. Excl. making charges and GST.'
 
-  // Every board rate the feed has, in website order (requirements doc #08).
-  const byKey = new Map<string, number>()
-  for (const row of rates.all ?? []) {
-    const key = rateKey(row.metal, row.purity_label)
-    if (!byKey.has(key) && Number.isFinite(row.rate_per_gram)) byKey.set(key, row.rate_per_gram)
-  }
-  if (rates.rate22k) byKey.set(rateKey('gold', '22K'), rates.rate22k.rate_per_gram)
-  if (rates.rateSilver) byKey.set(rateKey('silver', '999'), rates.rateSilver.rate_per_gram)
-
-  const lines = ALERT_RATE_SLOTS.filter((slot) => byKey.has(rateKey(slot.metal, slot.purity))).map(
-    (slot) => `${slot.label}: ${formatInr(byKey.get(rateKey(slot.metal, slot.purity))!)}/gram`,
-  )
-  if (!byKey.has(rateKey('gold', '22K'))) lines.unshift(`22K Gold: ${unavailable}`)
-  if (!lines.some((l) => l.startsWith('Silver'))) lines.push(`Silver: ${unavailable}`)
+  // Only 22K gold and silver 999 are shown to customers.
+  const gold22k = rates.rate22k?.rate_per_gram
+  const silver999 = rates.rateSilver?.rate_per_gram
+  const show = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) ? `${formatInr(value)}/gram` : unavailable
+  const lines = [`22K Gold: ${show(gold22k)}`, `Silver 999: ${show(silver999)}`]
 
   return `${heading}\n${lines.join('\n')}\n\n${note}`
 }
