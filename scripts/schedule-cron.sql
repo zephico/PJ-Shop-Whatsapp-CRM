@@ -39,6 +39,21 @@ SELECT cron.schedule(
   $$
 );
 
+-- Follow-ups — every 5 minutes: creates the automatic "Interested but not
+-- purchased" follow-ups (when switched on in Follow-ups) and pushes a
+-- reminder for every follow-up that has fallen due.
+SELECT cron.schedule(
+  'follow-ups',
+  '*/5 * * * *',
+  $$
+  SELECT net.http_get(
+    url := '<APP_URL>/api/follow-ups/cron',
+    headers := jsonb_build_object('x-cron-secret', '<CRON_SECRET>'),
+    timeout_milliseconds := 55000
+  );
+  $$
+);
+
 -- Automation "wait" steps — every 5 minutes. The automations route
 -- reads AUTOMATION_CRON_SECRET; set it to the same value as CRON_SECRET.
 SELECT cron.schedule(

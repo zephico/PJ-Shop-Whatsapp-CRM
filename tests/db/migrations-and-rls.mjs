@@ -164,5 +164,34 @@ const r = await one(`SELECT refresh_purchase_summary($1, $2::uuid[]) n`, [accA, 
 check('B cannot recompute A totals through the function (RLS applies)', r.n === 0, `n=${r.n}`)
 await db.exec(`RESET ROLE`)
 
+console.log('\nfollow-ups')
+await db.exec(`RESET ROLE`)
+const fuIns = `INSERT INTO follow_ups(account_id, contact_id, assigned_to, due_at, source) VALUES ($1,$2,$3,now(),$4) RETURNING id`
+const fu1 = (await one(fuIns, [accA, c1, uAgent, 'manual'])).id
+await db.exec(`SET ROLE authenticated`)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uAgent])
+check('agent can read follow-ups of the account', (await q(`SELECT 1 FROM follow_ups`)).length === 1)
+await q(`UPDATE follow_ups SET status='done' WHERE id=$1`, [fu1])
+check('agent can complete a follow-up', (await one(`SELECT status s FROM follow_ups WHERE id=$1`, [fu1])).s === 'done')
+check('agent can add a follow-up', (await q(`INSERT INTO follow_ups(account_id, contact_id, due_at) VALUES ($1,$2,now()) RETURNING id`, [accA, c2])).length === 1)
+threw = false; try { await q(`INSERT INTO follow_up_settings(account_id, auto_interested_enabled) VALUES ($1, true)`, [accA]) } catch { threw = true }
+check('agent cannot change follow-up settings (admin only)', threw)
+threw = false; try { await q(`INSERT INTO follow_ups(account_id, contact_id, due_at, status) VALUES ($1,$2,now(),'snoozed')`, [accA, c1]) } catch { threw = true }
+check('unknown follow-up status rejected', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uA])
+await q(`INSERT INTO follow_up_settings(account_id, auto_interested_enabled, auto_due_hours) VALUES ($1, true, 12)`, [accA])
+check('owner can switch the automatic rule on', (await one(`SELECT auto_interested_enabled e FROM follow_up_settings`)).e === true)
+threw = false; try { await q(`UPDATE follow_up_settings SET auto_due_hours = 0 WHERE account_id=$1`, [accA]) } catch { threw = true }
+check('auto due hours below 1 rejected', threw)
+await q(`SELECT set_config('request.jwt.claim.sub', $1, false)`, [uB])
+check('owner B cannot see A follow-ups', (await q(`SELECT 1 FROM follow_ups`)).length === 0)
+check('owner B cannot see A follow-up settings', (await q(`SELECT 1 FROM follow_up_settings`)).length === 0)
+threw = false; try { await q(`INSERT INTO follow_ups(account_id, contact_id, due_at) VALUES ($1,$2,now())`, [accA, c1]) } catch { threw = true }
+check('B cannot add a follow-up to A', threw)
+await db.exec(`RESET ROLE`)
+await q(`INSERT INTO follow_ups(account_id, contact_id, due_at, source) VALUES ($1,$2,now(),'auto_interested')`, [accA, c3])
+threw = false; try { await q(`INSERT INTO follow_ups(account_id, contact_id, due_at, source) VALUES ($1,$2,now(),'auto_interested')`, [accA, c3]) } catch { threw = true }
+check('automatic follow-up is created once per customer', threw)
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

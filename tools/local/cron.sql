@@ -17,6 +17,19 @@ SELECT cron.schedule(
   $$
 );
 
+-- Follow-up reminders and automatic follow-ups — every 5 minutes.
+SELECT cron.schedule(
+  'follow-ups',
+  '*/5 * * * *',
+  $$
+  SELECT net.http_get(
+    url := 'http://host.docker.internal:3000/api/follow-ups/cron',
+    headers := jsonb_build_object('x-cron-secret', 'local-cron-secret'),
+    timeout_milliseconds := 55000
+  );
+  $$
+);
+
 -- Automation "wait" steps — every 5 minutes. The automations route
 -- reads AUTOMATION_CRON_SECRET; set it to the same value as CRON_SECRET.
 SELECT cron.schedule(
