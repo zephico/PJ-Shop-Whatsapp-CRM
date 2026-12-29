@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import {
+  BookOpen,
   Cake,
   CalendarCheck,
   Crown,
@@ -94,6 +95,7 @@ const navItems: NavItem[] = [
   { href: "/contacts", label: "Contacts", icon: Users },
   { href: "/occasions", label: "Occasions", icon: Cake },
   { href: "/follow-ups", label: "Follow-ups", icon: CalendarCheck },
+  { href: "/catalogue", label: "Catalogue", icon: BookOpen },
   { href: "/pipelines", label: "Pipelines", icon: GitBranch },
   { href: "/broadcasts", label: "Broadcasts", icon: Radio },
   { href: "/automations", label: "Automations", icon: Zap },

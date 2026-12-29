@@ -7,6 +7,7 @@
 import { appendFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { mockCatalogue } from './mock-catalogue.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 export const LOCAL_DIR = process.env.LOCAL_DIR || path.join(ROOT, '.local')
@@ -27,6 +28,10 @@ globalThis.fetch = async function (input, init = {}) {
       ? { messaging_product: 'whatsapp', contacts: [{ wa_id: body?.to }], messages: [{ id: `wamid.MOCK${Date.now()}${++n}` }] }
       : { data: [], success: true }
     return new Response(JSON.stringify(json), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  if (url.startsWith('http://gold-rates.mock/rest/v1/storefront_')) {
+    const catalogue = url.includes('/storefront_metal_rates') ? null : mockCatalogue(url, init)
+    if (catalogue) return catalogue
   }
   if (url.startsWith('http://gold-rates.mock/')) {
     const r = { ...DEFAULT_RATES, ...(existsSync(RATES) ? JSON.parse(readFileSync(RATES, 'utf8')) : {}) }
