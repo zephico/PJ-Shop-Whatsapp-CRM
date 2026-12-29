@@ -1277,6 +1277,23 @@ export async function handlePhase1AutoReply(
   })
 
   const language = preferredLanguage ?? 'en'
+  // A customer asking about a product (the app's Enquire message, a SKU, or a
+  // product named in words): record it, hand the chat to the next agent, tell
+  // the customer an executive will reach out. This runs before the custom
+  // request flow so a customer with a request open is still answered about a
+  // product that is in the catalogue.
+  if (!args.interactiveReplyId && args.inboundText?.trim()) {
+    const enquiryHandled = await handleProductEnquiryFromInbound({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      inboundText: args.inboundText.trim(),
+      language,
+    })
+    if (enquiryHandled) return true
+  }
+
   const openCustomRequestHandled = await handleOpenCustomRequest({
     accountId: args.accountId,
     userId: args.userId,
@@ -1300,19 +1317,6 @@ export async function handlePhase1AutoReply(
       inboundText: args.inboundText.trim(),
     })
     if (websiteHandled) return true
-
-    // A customer asking about one particular product (the app's Enquire
-    // message, or a SKU): record it, hand the chat to the next agent, tell
-    // the customer an executive will reach out.
-    const enquiryHandled = await handleProductEnquiryFromInbound({
-      accountId: args.accountId,
-      userId: args.userId,
-      conversationId: args.conversationId,
-      contactId: args.contactId,
-      inboundText: args.inboundText.trim(),
-      language,
-    })
-    if (enquiryHandled) return true
 
     // "gold rate?", "aaj ka bhav", "सोने का भाव", "આજનો ભાવ": answer
     // straight away instead of showing the menu.
