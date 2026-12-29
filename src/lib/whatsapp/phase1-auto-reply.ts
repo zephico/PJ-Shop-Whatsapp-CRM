@@ -4,6 +4,7 @@ import { engineSendInteractiveButtons, engineSendInteractiveList, engineSendText
 import { getLatestGoldRates } from '@/lib/whatsapp/external-gold-rates'
 import { isRateQuestion, languageFromScript } from '@/lib/gold-alerts/plan'
 import { handleWebsiteEnquiryFromInbound } from '@/lib/whatsapp/website-enquiry'
+import { handleProductEnquiryFromInbound } from '@/lib/enquiries/handler'
 import {
   botSourceFromReplyId,
   BOT_SOURCE_ROWS,
@@ -1299,6 +1300,19 @@ export async function handlePhase1AutoReply(
       inboundText: args.inboundText.trim(),
     })
     if (websiteHandled) return true
+
+    // A customer asking about one particular product (the app's Enquire
+    // message, or a SKU): record it, hand the chat to the next agent, tell
+    // the customer an executive will reach out.
+    const enquiryHandled = await handleProductEnquiryFromInbound({
+      accountId: args.accountId,
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      inboundText: args.inboundText.trim(),
+      language,
+    })
+    if (enquiryHandled) return true
 
     // "gold rate?", "aaj ka bhav", "सोने का भाव", "આજનો ભાવ": answer
     // straight away instead of showing the menu.
